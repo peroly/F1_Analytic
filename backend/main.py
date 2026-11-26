@@ -1,7 +1,7 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from database import get_database
-from routers import telementry,stream_control
+from .database import get_database
+from .routers import telementry, stream_control
 
 app = FastAPI(
     title="F1 Telementry Analytics API",

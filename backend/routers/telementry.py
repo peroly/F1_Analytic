@@ -1,6 +1,6 @@
 from typing import Optional
 from fastapi import APIRouter, Query
-from database import get_database
+from ..database import get_database
 
 router = APIRouter(prefix="/api/v1/telemetry", tags=["Telemetry"])
 
