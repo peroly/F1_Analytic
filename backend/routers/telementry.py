@@ -12,7 +12,8 @@ def get_latest_telemetry(
     session: Optional[str] = Query(None, description="Filter sesi, misal R atau Q"),
     drivers: Optional[str] = Query(None, description="Pisahkan dengan koma, misal VER,LEC"),
     lap_number: Optional[int] = Query(None, description="Filter nomor lap tertentu"),
-    limit: int = Query(100, ge=1, le=500),
+    max_lap: Optional[int] = Query(None, ge=1, le=78),
+    limit: int = Query(100, ge=1, le=10000),
 ):
     db = get_database()
     query_filter: dict = {}
@@ -36,6 +37,8 @@ def get_latest_telemetry(
 
     if lap_number is not None:
         query_filter["lap_number"] = lap_number
+    elif max_lap is not None:
+        query_filter["lap_number"] = {"$lte": max_lap}
 
     cursor = (
         db["telemetry_live"]

@@ -29,7 +29,6 @@ db.createCollection(
        }
     }
 );
-print("Time-Series Collection 'lap_times' berhasil dibuat.");
 
 db.telemetry_live.createIndex(
     { "metadata.session_id": 1, "metadata.driver_code": 1, "timestamp": 1 },

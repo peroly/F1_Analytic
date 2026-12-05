@@ -97,11 +97,12 @@ python streaming/producer.py
 ```
 
 Producer akan:
-- Mengambil data telemetri dari **FastF1 API** (sesi balapan Monza 2024, Monza 2025, Singapore 2026)
-- Mengirimkan data secara streaming ke Kafka topic `f1-telemetry-live`
+- Menunggu permintaan sesi yang dikirim dashboard melalui Kafka topic `f1-stream-control`
+- Mengambil data telemetri sesi terpilih dari **FastF1 API**
+- Mengirimkan data pembalap dan batas lap yang dipilih ke Kafka topic `f1-telemetry-live`
 
 > [!NOTE]
-> Pada eksekusi pertama, FastF1 akan mengunduh dan meng-cache data sesi balapan. Proses ini bisa memakan waktu beberapa menit tergantung koneksi internet.
+> Pada kunjungan pertama ke suatu sesi, FastF1 mengunduh data dan menyimpan cache lokal di folder `cache/`. Proses ini bisa memakan waktu beberapa menit tergantung koneksi internet. Data telemetri hanya disimpan untuk pembalap dan lap yang dipilih. Sesi yang sudah selesai diproses digunakan kembali dari MongoDB; jika batas lap ditambah, producer melanjutkan dari lap berikutnya.
 
 **Environment variables opsional:**
 
@@ -109,8 +110,10 @@ Producer akan:
 |----------|---------|------------|
 | `KAFKA_BOOTSTRAP_SERVERS` | `localhost:9092` | Alamat Kafka broker |
 | `KAFKA_TOPIC` | `f1-telemetry-live` | Nama Kafka topic |
+| `KAFKA_CONTROL_TOPIC` | `f1-stream-control` | Topic permintaan sesi dari dashboard |
 | `STREAM_DELAY` | `0.05` | Jeda antar pesan (detik). Gunakan `0.25`-`0.5` untuk demo live |
-| `MAX_LAPS` | *(semua lap)* | Batasi jumlah lap yang di-stream |
+
+Pilih minimal satu pembalap di dashboard. Batas awal adalah 5 lap dan dapat diubah sebelum menekan **Apply Filter**.
 
 ### 6. Jalankan Consumer ETL (Kafka → MongoDB)
 
@@ -160,14 +163,14 @@ Dashboard akan berjalan di **http://localhost:3000**.
 
 ```
 Terminal 1: docker compose up -d zookeeper kafka mongodb    ← Infrastruktur
-Terminal 2: python streaming/producer.py                    ← Kirim data ke Kafka
-Terminal 3: python streaming/consumer_etl.py                ← Simpan data ke MongoDB
+Terminal 2: python streaming/consumer_etl.py                ← Simpan data ke MongoDB
+Terminal 3: python streaming/producer.py                    ← Menunggu permintaan dashboard
 Terminal 4: uvicorn backend.main:app --reload --port 8000   ← API Backend
 Terminal 5: cd frontend && npm run dev                      ← Dashboard (port 3000)
 ```
 
 > [!IMPORTANT]
-> Pastikan menjalankan sesuai urutan di atas. Docker harus sudah running sebelum menjalankan producer dan consumer. Backend harus sudah running sebelum membuka dashboard.
+> Pastikan menjalankan sesuai urutan di atas. Docker harus sudah running sebelum menjalankan producer dan consumer. Consumer dan producer harus sudah berjalan sebelum mengirim filter dari dashboard. Backend harus sudah running sebelum membuka dashboard.
 
 ---
 

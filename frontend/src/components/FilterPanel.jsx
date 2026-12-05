@@ -22,6 +22,7 @@ export default function FilterPanel({
   isPaused,
   onTogglePause,
   isStreaming,
+  isLoading,
 }) {
   const [year, setYear] = useState("");
   const [events, setEvents] = useState([]);
@@ -92,11 +93,12 @@ export default function FilterPanel({
       grandPrix,
       session,
       drivers: selectedDrivers,
-      maxLaps: maxLaps || 5,
+      maxLaps: Math.min(78, Math.max(1, Number(maxLaps) || 5)),
     });
   };
 
   const canApply = year && grandPrix && session;
+  const canStartStream = canApply && selectedDrivers.length > 0;
 
   return (
     <aside className="sidebar">
@@ -244,10 +246,15 @@ export default function FilterPanel({
       <button
         className="btn btn-primary btn-block"
         onClick={handleApply}
-        disabled={!canApply}
+        disabled={!canStartStream || isLoading}
       >
-        🚀 Apply Filter
+        {isLoading ? "Memuat..." : "🚀 Apply Filter"}
       </button>
+      {!selectedDrivers.length && canApply && (
+        <div className="max-drivers-hint">
+          Pilih minimal satu pembalap sebelum memuat telemetri.
+        </div>
+      )}
 
       {isStreaming && (
         <button

@@ -3,6 +3,7 @@ import logging
 import os
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import kafka.errors as kafka_errors
@@ -62,8 +63,34 @@ def connect_mongodb():
     client.admin.command("ping")
     db = client[MONGO_DB_NAME]
     collection = db[MONGO_COLLECTION_NAME]
+    db["stream_cache"].create_index(
+        [("session_id", 1), ("driver_code", 1)],
+        unique=True,
+    )
     logger.info(f"Terhubung ke MongoDB -> {MONGO_DB_NAME}.{MONGO_COLLECTION_NAME}")
     return client, collection
+
+
+def save_session_completion(collection, payload: dict) -> None:
+    race_info = payload["race_info"]
+    grand_prix = str(race_info["grand_prix"]).strip()
+    session_id = (
+        f"{int(race_info['year'])}_"
+        f"{grand_prix.lower().replace(' ', '_')}_"
+        f"{str(race_info['session']).strip().lower()}"
+    )
+    collection.database["stream_cache"].update_one(
+        {
+            "session_id": session_id,
+            "driver_code": str(payload["driver"]).strip().upper(),
+        },
+        {
+            "$max": {"max_laps": int(payload["max_laps"])},
+            "$set": {"completed_at": datetime.now(timezone.utc)},
+        },
+        upsert=True,
+    )
+
 
 def run_etl_consumer():
     mongo_client, collection = connect_mongodb()
@@ -75,6 +102,13 @@ def run_etl_consumer():
     try:
         for message in consumer:
             raw_payload = message.value
+            if raw_payload.get("event_type") == "session_complete":
+                try:
+                    save_session_completion(collection, raw_payload)
+                except PyMongoError as db_err:
+                    logger.error(f"Gagal menyimpan status cache sesi: {db_err}")
+                continue
+
             cleaned_doc = clean_telemetry_data(raw_payload)
 
             if cleaned_doc is None:

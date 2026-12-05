@@ -1,5 +1,6 @@
 import json
 import os
+from pathlib import Path
 from typing import Literal, Optional
 
 import fastf1
@@ -7,13 +8,16 @@ from fastapi import APIRouter, HTTPException, Query
 from kafka import KafkaProducer
 from pydantic import BaseModel, Field
 
+from ..database import get_database
+
 router = APIRouter(prefix="/api/v1", tags=["Dynamic Filters & Stream Control"])
 
 KAFKA_BOOTSTRAP_SERVERS = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
 KAFKA_CONTROL_TOPIC = os.getenv("KAFKA_CONTROL_TOPIC", "f1-stream-control")
 
-os.makedirs("../cache", exist_ok=True)
-fastf1.Cache.enable_cache("../cache")
+CACHE_DIR = Path(__file__).resolve().parents[2] / "cache"
+CACHE_DIR.mkdir(parents=True, exist_ok=True)
+fastf1.Cache.configure(cache_dir=str(CACHE_DIR))
 
 _control_producer: Optional[KafkaProducer] = None
 
@@ -32,8 +36,8 @@ class StreamFilterRequest(BaseModel):
     filtered_year: int = Field(..., ge=2018, le=2030)
     grand_prix: str = Field(..., min_length=2)
     session: Literal["FP1", "FP2", "FP3", "Q", "SQ", "S", "R"]
-    drivers: Optional[list[str]] = Field(default=None)
-    max_laps: Optional[int] = Field(default=5, ge=1, le=78)
+    drivers: list[str] = Field(..., min_length=1, max_length=2)
+    max_laps: int = Field(default=5, ge=1, le=78)
 
 
 @router.get("/f1/schedule")
@@ -83,12 +87,51 @@ def get_drivers_by_session(
 def apply_stream_filter(payload: StreamFilterRequest):
     """Mengirim filter pilihan user di frontend ke producer.py via Kafka."""
     try:
-        producer = get_control_producer()
         data = payload.model_dump()
-        if data["drivers"]:
-            data["drivers"] = [d.strip().upper() for d in data["drivers"] if d.strip()]
+        data["drivers"] = [driver.strip().upper() for driver in data["drivers"] if driver.strip()]
+        if not data["drivers"]:
+            raise HTTPException(status_code=422, detail="Pilih minimal satu pembalap.")
+
+        session_id = (
+            f"{data['filtered_year']}_"
+            f"{data['grand_prix'].strip().lower().replace(' ', '_')}_"
+            f"{data['session'].lower()}"
+        )
+        collection = get_database()["stream_cache"]
+        missing_drivers = []
+        start_laps = {}
+        for driver in data["drivers"]:
+            cached_session = collection.find_one(
+                {"session_id": session_id, "driver_code": driver},
+                {"_id": 0, "max_laps": 1},
+            )
+            if cached_session is None:
+                missing_drivers.append(driver)
+                start_laps[driver] = 1
+            elif int(cached_session.get("max_laps", 0)) < data["max_laps"]:
+                missing_drivers.append(driver)
+                start_laps[driver] = int(cached_session.get("max_laps", 0)) + 1
+
+        if not missing_drivers:
+            return {
+                "status": "cached",
+                "filter": data,
+                "message": "Data sesi dan pembalap yang dipilih sudah tersedia.",
+            }
+
+        data["drivers"] = missing_drivers
+        data["start_laps"] = start_laps
+        producer = get_control_producer()
         producer.send(KAFKA_CONTROL_TOPIC, value=data)
         producer.flush()
-        return {"status": "applied", "filter": data}
+        return {
+            "status": "applied",
+            "filter": data,
+            "cached_drivers": [
+                driver for driver in payload.drivers if driver.strip().upper() not in missing_drivers
+            ],
+        }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Gagal mengirim perintah ke Kafka: {e}")

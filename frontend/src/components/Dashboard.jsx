@@ -52,7 +52,8 @@ export default function Dashboard() {
         session: activeFilter.session,
         drivers: selectedDrivers,
         lapNumber: null, // Ambil semua lap, filter di frontend
-        limit: 500,
+        maxLap: activeFilter.maxLaps,
+        limit: 10000,
       });
 
       const data = result.data || [];
@@ -107,36 +108,22 @@ export default function Dashboard() {
     setSelectedLap(null);
     setRawData([]);
     setChartData([]);
+    setAvailableLaps([]);
+    setDriverTeams({});
+    setDataCount(0);
+    setLastUpdate(null);
+    setIsStreaming(false);
+    setIsPaused(false);
 
     try {
-      // 1. Trigger stream control (agar producer mulai streaming data baru)
-      await applyStreamFilter(filter);
-      showToast("Filter diterapkan! Streaming dimulai...");
-
-      // 2. Fetch data awal
-      const result = await fetchTelemetry({
-        year: filter.year,
-        grandPrix: filter.grandPrix,
-        session: filter.session,
-        drivers: filter.drivers,
-        limit: 500,
-      });
-
-      const data = result.data || [];
-      setRawData(data);
-      setDataCount(result.count || data.length);
-      setLastUpdate(new Date());
-
-      const laps = extractAvailableLaps(data);
-      setAvailableLaps(laps);
-      setDriverTeams(extractDriverTeams(data));
-
-      if (laps.length > 0) {
-        setSelectedLap(laps[laps.length - 1]);
-      }
+      const result = await applyStreamFilter(filter);
+      showToast(
+        result.status === "cached"
+          ? "Data sesi sudah tersimpan. Memuat dari MongoDB..."
+          : "Permintaan diterima. FastF1 sedang memuat sesi yang dipilih..."
+      );
 
       setIsStreaming(true);
-      setIsPaused(false);
     } catch (err) {
       showToast(err.message, "error");
     } finally {
@@ -186,6 +173,7 @@ export default function Dashboard() {
         isPaused={isPaused}
         onTogglePause={handleTogglePause}
         isStreaming={isStreaming}
+        isLoading={isLoading}
       />
 
       {/* ── Main Chart Area ── */}
@@ -221,12 +209,22 @@ export default function Dashboard() {
         ) : (
           <div className="empty-state">
             <div className="icon">📊</div>
-            <h3>Belum Ada Data Telemetri</h3>
+            <h3>
+              {isStreaming
+                ? "Memuat Telemetri Sesi"
+                : "Belum Ada Data Telemetri"}
+            </h3>
             <p>
-              Pilih <strong>Tahun</strong>, <strong>Grand Prix</strong>,{" "}
-              <strong>Sesi</strong>, dan <strong>Pembalap</strong> di panel
-              filter sebelah kiri, lalu klik{" "}
-              <strong>Apply Filter</strong> untuk memulai streaming data.
+              {isStreaming
+                ? "Pengambilan pertama dapat memerlukan beberapa menit. Pastikan producer dan consumer ETL berjalan."
+                : (
+                    <>
+                      Pilih <strong>Tahun</strong>, <strong>Grand Prix</strong>,{" "}
+                      <strong>Sesi</strong>, dan <strong>Pembalap</strong> di panel
+                      filter sebelah kiri, lalu klik{" "}
+                      <strong>Apply Filter</strong> untuk memulai streaming data.
+                    </>
+                  )}
             </p>
             <p style={{ fontSize: 12, color: "var(--text-muted)" }}>
               Pastikan Docker (Kafka & MongoDB) dan Backend sudah berjalan.

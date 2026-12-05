@@ -35,7 +35,8 @@ export async function fetchTelemetry({
   session,
   drivers,
   lapNumber,
-  limit = 500,
+  maxLap,
+  limit = 10000,
 }) {
   const params = new URLSearchParams();
   if (year) params.set("year", year);
@@ -43,6 +44,7 @@ export async function fetchTelemetry({
   if (session) params.set("session", session);
   if (drivers?.length) params.set("drivers", drivers.join(","));
   if (lapNumber != null) params.set("lap_number", lapNumber);
+  if (maxLap != null) params.set("max_lap", maxLap);
   params.set("limit", limit);
 
   const res = await fetch(`${BASE}/telemetry/latest?${params}`);
