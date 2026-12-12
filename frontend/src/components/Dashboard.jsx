@@ -15,7 +15,11 @@ import {
 } from "../utils/dataProcessor";
 import TelemetrySummary from "./TelemetrySummary";
 
-const POLL_INTERVAL = 2000; // 2 detik
+const POLL_INTERVAL = 500; // 0.5 detik untuk update live yang responsif
+
+function makePointKey(point) {
+  return `${point.metadata?.driver_code ?? ""}|${point.lap_number ?? ""}|${point.session_time_sec ?? ""}|${point.distance ?? ""}`;
+}
 
 export default function Dashboard() {
   // ── State ──
@@ -25,6 +29,7 @@ export default function Dashboard() {
   const [selectedDrivers, setSelectedDrivers] = useState([]);
   const [availableLaps, setAvailableLaps] = useState([]);
   const [selectedLap, setSelectedLap] = useState(null);
+  const [isManualLap, setIsManualLap] = useState(false);
   const [driverTeams, setDriverTeams] = useState({});
 
   const [isPaused, setIsPaused] = useState(false);
@@ -35,6 +40,11 @@ export default function Dashboard() {
   const [toast, setToast] = useState(null);
 
   const pollRef = useRef(null);
+  const sessionEpochRef = useRef(0);
+  const lastTimestampRef = useRef(null);
+  const seenKeysRef = useRef(new Set());
+  const isPollingRef = useRef(false);
+  const abortControllerRef = useRef(null);
 
   // ── Toast Helper ──
   const showToast = (message, type = "success") => {
@@ -42,11 +52,17 @@ export default function Dashboard() {
     setTimeout(() => setToast(null), 3000);
   };
 
-  // ── Fetch Telemetry ──
+  // ── Fetch Telemetry (Inkremental) ──
   const pollTelemetry = useCallback(async () => {
-    if (!activeFilter) return;
+    if (!activeFilter || isPollingRef.current) return;
+
+    const epoch = sessionEpochRef.current;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    isPollingRef.current = true;
 
     try {
+      const isInitialFetch = lastTimestampRef.current == null;
       const result = await fetchTelemetry({
         year: activeFilter.year,
         grandPrix: activeFilter.grandPrix,
@@ -54,27 +70,77 @@ export default function Dashboard() {
         drivers: selectedDrivers,
         lapNumber: null, // Ambil semua lap, filter di frontend
         maxLap: activeFilter.maxLaps,
-        limit: 10000,
+        sinceTs: lastTimestampRef.current,
+        limit: 50000,
+        signal: controller.signal,
       });
 
-      const data = result.data || [];
-      setRawData(data);
-      setDataCount(result.count || data.length);
-      setLastUpdate(new Date());
+      if (epoch !== sessionEpochRef.current) return;
 
-      // Extract available laps & driver teams
-      const laps = extractAvailableLaps(data);
-      setAvailableLaps(laps);
-      setDriverTeams(extractDriverTeams(data));
-
-      // Auto-select lap terakhir jika belum dipilih
-      if (selectedLap == null && laps.length > 0) {
-        setSelectedLap(laps[laps.length - 1]);
+      const incoming = result.data || [];
+      if (incoming.length > 0) {
+        const lastIncoming = incoming[incoming.length - 1];
+        if (lastIncoming?.timestamp) {
+          lastTimestampRef.current = lastIncoming.timestamp;
+        }
       }
+
+      if (isInitialFetch) {
+        const nextSeen = new Set();
+        const deduped = [];
+        for (const pt of incoming) {
+          const key = makePointKey(pt);
+          if (!nextSeen.has(key)) {
+            nextSeen.add(key);
+            deduped.push(pt);
+          }
+        }
+        seenKeysRef.current = nextSeen;
+        setRawData(deduped);
+      } else if (incoming.length > 0) {
+        const freshPoints = [];
+        for (const pt of incoming) {
+          const key = makePointKey(pt);
+          if (!seenKeysRef.current.has(key)) {
+            seenKeysRef.current.add(key);
+            freshPoints.push(pt);
+          }
+        }
+        if (freshPoints.length > 0) {
+          setRawData((prev) => [...prev, ...freshPoints]);
+        }
+      }
+
+      setLastUpdate(new Date());
     } catch (err) {
-      console.error("Poll error:", err);
+      if (err.name !== "AbortError") {
+        console.error("Poll error:", err);
+      }
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      isPollingRef.current = false;
     }
-  }, [activeFilter, selectedDrivers, selectedLap]);
+  }, [activeFilter, selectedDrivers]);
+
+  // ── Sinkronkan metadata lap, tim, dan auto-follow lap terbaru saat rawData berubah ──
+  useEffect(() => {
+    setDataCount(rawData.length);
+    if (rawData.length === 0) {
+      setAvailableLaps([]);
+      setDriverTeams({});
+      return;
+    }
+
+    const laps = extractAvailableLaps(rawData);
+    setAvailableLaps(laps);
+    setDriverTeams(extractDriverTeams(rawData));
+
+    if (!isManualLap && laps.length > 0) {
+      setSelectedLap(laps[laps.length - 1]);
+    }
+  }, [rawData, isManualLap]);
 
   // ── Re-process chart data saat rawData / selectedLap berubah ──
   useEffect(() => {
@@ -98,15 +164,23 @@ export default function Dashboard() {
         clearInterval(pollRef.current);
         pollRef.current = null;
       }
+      abortControllerRef.current?.abort();
     };
   }, [isStreaming, isPaused, pollTelemetry, activeFilter]);
 
   // ── Handlers ──
   const handleApply = async (filter) => {
+    sessionEpochRef.current += 1;
+    abortControllerRef.current?.abort();
+    isPollingRef.current = false;
+    lastTimestampRef.current = null;
+    seenKeysRef.current = new Set();
+
     setIsLoading(true);
     setActiveFilter(filter);
     setSelectedDrivers(filter.drivers);
     setSelectedLap(null);
+    setIsManualLap(false);
     setRawData([]);
     setChartData([]);
     setAvailableLaps([]);
@@ -121,7 +195,7 @@ export default function Dashboard() {
       showToast(
         result.status === "cached"
           ? "Data sesi sudah tersimpan. Memuat dari MongoDB..."
-          : "Permintaan diterima. FastF1 sedang memuat sesi yang dipilih..."
+          : "Permintaan diterima. Memulai streaming per lap..."
       );
 
       setIsStreaming(true);
@@ -134,7 +208,17 @@ export default function Dashboard() {
 
   const handleTogglePause = () => setIsPaused((p) => !p);
 
-  const handleLapChange = (lap) => setSelectedLap(lap);
+  const handleLapChange = (lap) => {
+    setIsManualLap(true);
+    setSelectedLap(lap);
+  };
+
+  const handleFollowLiveLap = () => {
+    setIsManualLap(false);
+    if (availableLaps.length > 0) {
+      setSelectedLap(availableLaps[availableLaps.length - 1]);
+    }
+  };
 
   // ── Status indicator ──
   const statusClass = !isStreaming ? "idle" : isPaused ? "paused" : "live";
@@ -155,7 +239,12 @@ export default function Dashboard() {
             {statusText}
           </span>
           {dataCount > 0 && <span>{dataCount} data points</span>}
-          {selectedLap && <span>Lap {selectedLap}</span>}
+          {selectedLap != null && (
+            <span>
+              Lap {selectedLap}
+              {activeFilter?.maxLaps ? ` / ${activeFilter.maxLaps}` : ""}
+            </span>
+          )}
           {lastUpdate && (
             <span>
               Update: {lastUpdate.toLocaleTimeString("id-ID")}
@@ -170,7 +259,9 @@ export default function Dashboard() {
         onApply={handleApply}
         availableLaps={availableLaps}
         selectedLap={selectedLap}
+        isManualLap={isManualLap}
         onLapChange={handleLapChange}
+        onFollowLiveLap={handleFollowLiveLap}
         isPaused={isPaused}
         onTogglePause={handleTogglePause}
         isStreaming={isStreaming}

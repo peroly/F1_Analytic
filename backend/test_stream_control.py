@@ -1,6 +1,8 @@
 import unittest
 from unittest.mock import patch
 
+from fastapi import HTTPException
+
 from backend.routers.stream_control import StreamFilterRequest, apply_stream_filter
 
 
@@ -101,6 +103,45 @@ class ApplyStreamFilterTests(unittest.TestCase):
             result["filter"]["start_laps"],
             {"VER": 3, "LEC": 1},
         )
+
+    def test_reports_mongodb_error_distinctly_from_kafka_error(self):
+        class FailingCollection:
+            def find_one(self, query, projection):
+                raise RuntimeError("Authentication failed.")
+
+        with (
+            patch(
+                "backend.routers.stream_control.get_database",
+                return_value=FakeDatabase(FailingCollection()),
+            ),
+            patch(
+                "backend.routers.stream_control.get_control_producer"
+            ) as get_producer,
+        ):
+            with self.assertRaises(HTTPException) as ctx:
+                apply_stream_filter(self.payload)
+
+        self.assertEqual(ctx.exception.status_code, 500)
+        self.assertIn("MongoDB", ctx.exception.detail)
+        get_producer.assert_not_called()
+
+    def test_reports_kafka_error_when_producer_fails(self):
+        collection = FakeCollection({})
+        with (
+            patch(
+                "backend.routers.stream_control.get_database",
+                return_value=FakeDatabase(collection),
+            ),
+            patch(
+                "backend.routers.stream_control.get_control_producer",
+                side_effect=RuntimeError("NoBrokersAvailable"),
+            ),
+        ):
+            with self.assertRaises(HTTPException) as ctx:
+                apply_stream_filter(self.payload)
+
+        self.assertEqual(ctx.exception.status_code, 500)
+        self.assertIn("Kafka", ctx.exception.detail)
 
 
 if __name__ == "__main__":

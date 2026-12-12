@@ -18,7 +18,9 @@ export default function FilterPanel({
   onApply,
   availableLaps,
   selectedLap,
+  isManualLap,
   onLapChange,
+  onFollowLiveLap,
   isPaused,
   onTogglePause,
   isStreaming,
@@ -77,13 +79,11 @@ export default function FilterPanel({
   }, [year, grandPrix, session]);
 
   const toggleDriver = (code) => {
-    setSelectedDrivers((prev) => {
-      if (prev.includes(code)) {
-        return prev.filter((d) => d !== code);
-      }
-      if (prev.length >= 2) return prev; // Max 2 untuk head-to-head
-      return [...prev, code];
-    });
+    setSelectedDrivers((prev) =>
+      prev.includes(code)
+        ? prev.filter((c) => c !== code)
+        : [...prev, code]
+    );
   };
 
   const handleApply = () => {
@@ -165,10 +165,28 @@ export default function FilterPanel({
 
       {/* Drivers */}
       <div className="filter-group">
-        <label>
-          Pembalap (Head-to-Head){" "}
-          {loadingDrivers && <span className="loading-spinner" />}
-        </label>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <label style={{ margin: 0 }}>
+            Pembalap (Multi-Driver){" "}
+            {loadingDrivers && <span className="loading-spinner" />}
+          </label>
+          {selectedDrivers.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setSelectedDrivers([])}
+              style={{
+                background: "transparent",
+                border: "none",
+                color: "var(--text-muted)",
+                fontSize: 12,
+                cursor: "pointer",
+                textDecoration: "underline",
+              }}
+            >
+              Reset
+            </button>
+          )}
+        </div>
         {drivers.length > 0 ? (
           <>
             <div className="driver-list">
@@ -195,8 +213,8 @@ export default function FilterPanel({
               })}
             </div>
             <div className="max-drivers-hint">
-              Pilih maks. 2 pembalap untuk perbandingan ·{" "}
-              {selectedDrivers.length}/2 dipilih
+              Pilih 1 atau lebih pembalap untuk dibandingkan ·{" "}
+              {selectedDrivers.length} dipilih
             </div>
           </>
         ) : (
@@ -209,10 +227,28 @@ export default function FilterPanel({
           </div>
         )}
       </div>
-
+      
       {/* Lap */}
       <div className="filter-group">
-        <label>Lap</label>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <label style={{ margin: 0 }}>Lap</label>
+          {isStreaming && isManualLap && availableLaps?.length > 0 && (
+            <button
+              type="button"
+              onClick={onFollowLiveLap}
+              style={{
+                background: "transparent",
+                border: "none",
+                color: "var(--accent, #38bdf8)",
+                fontSize: 12,
+                cursor: "pointer",
+                textDecoration: "underline",
+              }}
+            >
+              Ikuti Live
+            </button>
+          )}
+        </div>
         <select
           value={selectedLap ?? ""}
           onChange={(e) =>

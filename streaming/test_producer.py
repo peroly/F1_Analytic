@@ -3,7 +3,11 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from streaming.producer import extract_all_drivers_telemetry, stream_request
+from streaming.producer import (
+    extract_all_drivers_telemetry,
+    iter_telemetry_by_lap,
+    stream_request,
+)
 
 
 class FakeLap:
@@ -140,6 +144,24 @@ class ExtractTelemetryTests(unittest.TestCase):
 
         self.assertEqual(set(result["LapNumber"]), {2})
 
+    def test_iter_telemetry_by_lap_yields_laps_sequentially(self):
+        session = FakeSession()
+        with patch("streaming.producer.fastf1.get_session", return_value=session):
+            batches = list(
+                iter_telemetry_by_lap(
+                    2024,
+                    "Monza",
+                    "R",
+                    max_laps=2,
+                    drivers=["VER", "LEC"],
+                )
+            )
+
+        self.assertEqual([lap_num for lap_num, _ in batches], [1, 2])
+        self.assertEqual(set(batches[0][1]["Driver"]), {"VER", "LEC"})
+        self.assertEqual(set(batches[0][1]["LapNumber"]), {1})
+        self.assertEqual(set(batches[1][1]["LapNumber"]), {2})
+
     def test_stream_request_emits_completion_markers(self):
         producer = FakeProducer()
         dataframe = pd.DataFrame(
@@ -151,6 +173,7 @@ class ExtractTelemetryTests(unittest.TestCase):
                     "Compound": "SOFT",
                     "TyreLife": 1,
                     "SessionTimeSec": 1.0,
+                    "LapTimeSec": 0.0,
                     "Speed": 200,
                     "RPM": 10000,
                     "nGear": 6,
@@ -173,7 +196,10 @@ class ExtractTelemetryTests(unittest.TestCase):
         }
 
         with (
-            patch("streaming.producer.extract_all_drivers_telemetry", return_value=dataframe),
+            patch(
+                "streaming.producer.iter_telemetry_by_lap",
+                return_value=iter([(1, dataframe)]),
+            ),
             patch("streaming.producer.time.sleep"),
         ):
             sent_count = stream_request(producer, request)
@@ -182,6 +208,114 @@ class ExtractTelemetryTests(unittest.TestCase):
         self.assertEqual(producer.messages[-1][2]["event_type"], "session_complete")
         self.assertEqual(producer.messages[-1][2]["max_laps"], 5)
         self.assertEqual(producer.flush_count, 2)
+
+    def test_stream_request_batches_same_tick_across_drivers(self):
+        producer = FakeProducer()
+        dataframe = pd.DataFrame(
+            [
+                {
+                    "Driver": "VER",
+                    "Team": "Red Bull",
+                    "LapNumber": 1,
+                    "Compound": "SOFT",
+                    "TyreLife": 1,
+                    "SessionTimeSec": 1.0,
+                    "LapTimeSec": 0.0,
+                    "Speed": 200,
+                    "RPM": 10000,
+                    "nGear": 6,
+                    "Throttle": 80,
+                    "Brake": False,
+                    "DRS": 1,
+                    "Distance": 10,
+                    "X": 1,
+                    "Y": 2,
+                    "Z": 0,
+                },
+                {
+                    "Driver": "LEC",
+                    "Team": "Ferrari",
+                    "LapNumber": 1,
+                    "Compound": "SOFT",
+                    "TyreLife": 1,
+                    "SessionTimeSec": 2.0,
+                    "LapTimeSec": 0.2,
+                    "Speed": 198,
+                    "RPM": 9900,
+                    "nGear": 6,
+                    "Throttle": 78,
+                    "Brake": False,
+                    "DRS": 1,
+                    "Distance": 12,
+                    "X": 1,
+                    "Y": 2,
+                    "Z": 0,
+                },
+            ]
+        )
+        request = {
+            "filtered_year": 2024,
+            "grand_prix": "Monza",
+            "session": "R",
+            "drivers": ["VER", "LEC"],
+            "max_laps": 1,
+        }
+
+        with (
+            patch(
+                "streaming.producer.iter_telemetry_by_lap",
+                return_value=iter([(1, dataframe)]),
+            ),
+            patch("streaming.producer.STREAM_DELAY", 0.03),
+            patch("streaming.producer.time.sleep") as mock_sleep,
+        ):
+            sent_count = stream_request(producer, request)
+
+        self.assertEqual(sent_count, 2)
+        self.assertEqual(mock_sleep.call_count, 1)
+        self.assertEqual(producer.flush_count, 2)
+
+    def test_stream_request_aborts_without_completion_marker(self):
+        producer = FakeProducer()
+        dataframe = pd.DataFrame(
+            [
+                {
+                    "Driver": "VER",
+                    "Team": "Red Bull",
+                    "LapNumber": 1,
+                    "Compound": "SOFT",
+                    "TyreLife": 1,
+                    "SessionTimeSec": 1.0,
+                    "LapTimeSec": 0.0,
+                    "Speed": 200,
+                    "RPM": 10000,
+                    "nGear": 6,
+                    "Throttle": 80,
+                    "Brake": False,
+                    "DRS": 1,
+                    "Distance": 10,
+                    "X": 1,
+                    "Y": 2,
+                    "Z": 0,
+                }
+            ]
+        )
+        request = {
+            "filtered_year": 2024,
+            "grand_prix": "Monza",
+            "session": "R",
+            "drivers": ["VER"],
+            "max_laps": 5,
+        }
+
+        with patch(
+            "streaming.producer.iter_telemetry_by_lap",
+            return_value=iter([(1, dataframe)]),
+        ):
+            sent_count = stream_request(producer, request, should_abort=lambda: True)
+
+        self.assertEqual(sent_count, 0)
+        self.assertEqual(producer.messages, [])
 
 
 if __name__ == "__main__":

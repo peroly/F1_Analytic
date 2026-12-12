@@ -15,10 +15,30 @@ consumer = KafkaConsumer(
 print(f"Mendengarkan pesan dari topik '{KAFKA_TOPIC}' di {KAFKA_BOOTSTRAP_SERVERS}...")
 for message in consumer:
     data = message.value
+    key = message.key.decode("utf-8") if message.key else "-"
+
+    if not isinstance(data, dict):
+        print(f"[SKIP] Key={key} | Payload bukan JSON object: {data}")
+        continue
+
+    if data.get("event_type") == "session_complete":
+        race_info = data.get("race_info") or {}
+        print(
+            f"[SELESAI] Key={key} | "
+            f"{race_info.get('year')} {race_info.get('grand_prix')} ({race_info.get('session')}) | "
+            f"Driver={data.get('driver')} | Max Laps={data.get('max_laps')}"
+        )
+        continue
+
+    tel = data.get("telemetry")
+    if "lap_number" not in data or not isinstance(tel, dict):
+        print(f"[SKIP] Key={key} | Format pesan tidak dikenali: {data}")
+        continue
+
     print(
-        f"[TERIMA] Key={message.key.decode('utf-8')} | "
+        f"[TERIMA] Key={key} | "
         f"Lap {data['lap_number']} | "
-        f"Speed={data['telemetry']['speed']} km/h | "
-        f"Throttle={data['telemetry']['throttle']}% | "
-        f"Brake={data['telemetry']['brake']}"
+        f"Speed={tel.get('speed')} km/h | "
+        f"Throttle={tel.get('throttle')}% | "
+        f"Brake={tel.get('brake')}"
     )

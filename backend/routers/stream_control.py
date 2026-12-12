@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import sys
 from pathlib import Path
@@ -22,6 +23,7 @@ from streaming.f1_auth import enable_f1_auto_login
 enable_f1_auto_login()
 
 router = APIRouter(prefix="/api/v1", tags=["Dynamic Filters & Stream Control"])
+logger = logging.getLogger(__name__)
 
 KAFKA_BOOTSTRAP_SERVERS = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
 KAFKA_CONTROL_TOPIC = os.getenv("KAFKA_CONTROL_TOPIC", "f1-stream-control")
@@ -47,7 +49,7 @@ class StreamFilterRequest(BaseModel):
     filtered_year: int = Field(..., ge=2018, le=2030)
     grand_prix: str = Field(..., min_length=2)
     session: Literal["FP1", "FP2", "FP3", "Q", "SQ", "S", "R"]
-    drivers: list[str] = Field(..., min_length=1, max_length=2)
+    drivers: list[str] = Field(..., min_length=1, max_length=20)
     max_laps: int = Field(default=5, ge=1, le=78)
 
 
@@ -97,17 +99,17 @@ def get_drivers_by_session(
 @router.post("/stream/control")
 def apply_stream_filter(payload: StreamFilterRequest):
     """Mengirim filter pilihan user di frontend ke producer.py via Kafka."""
-    try:
-        data = payload.model_dump()
-        data["drivers"] = [driver.strip().upper() for driver in data["drivers"] if driver.strip()]
-        if not data["drivers"]:
-            raise HTTPException(status_code=422, detail="Pilih minimal satu pembalap.")
+    data = payload.model_dump()
+    data["drivers"] = [driver.strip().upper() for driver in data["drivers"] if driver.strip()]
+    if not data["drivers"]:
+        raise HTTPException(status_code=422, detail="Pilih minimal satu pembalap.")
 
-        session_id = (
-            f"{data['filtered_year']}_"
-            f"{data['grand_prix'].strip().lower().replace(' ', '_')}_"
-            f"{data['session'].lower()}"
-        )
+    session_id = (
+        f"{data['filtered_year']}_"
+        f"{data['grand_prix'].strip().lower().replace(' ', '_')}_"
+        f"{data['session'].lower()}"
+    )
+    try:
         collection = get_database()["stream_cache"]
         missing_drivers = []
         start_laps = {}
@@ -119,30 +121,42 @@ def apply_stream_filter(payload: StreamFilterRequest):
             if cached_session is None:
                 missing_drivers.append(driver)
                 start_laps[driver] = 1
-            elif int(cached_session.get("max_laps", 0)) < data["max_laps"]:
-                missing_drivers.append(driver)
-                start_laps[driver] = int(cached_session.get("max_laps", 0)) + 1
+            else:
+                cached_max_laps = int(cached_session.get("max_laps") or 0)
+                if cached_max_laps < data["max_laps"]:
+                    missing_drivers.append(driver)
+                    start_laps[driver] = cached_max_laps + 1
+    except Exception as e:
+        logger.exception("Gagal memeriksa cache sesi di MongoDB")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Gagal memeriksa cache sesi di MongoDB: {e}",
+        )
 
-        if not missing_drivers:
-            return {
-                "status": "cached",
-                "filter": data,
-                "message": "Data sesi dan pembalap yang dipilih sudah tersedia.",
-            }
+    if not missing_drivers:
+        return {
+            "status": "cached",
+            "filter": data,
+            "message": "Data sesi dan pembalap yang dipilih sudah tersedia.",
+        }
 
-        data["drivers"] = missing_drivers
-        data["start_laps"] = start_laps
+    data["drivers"] = missing_drivers
+    data["start_laps"] = start_laps
+    try:
         producer = get_control_producer()
         producer.send(KAFKA_CONTROL_TOPIC, value=data)
         producer.flush()
-        return {
-            "status": "applied",
-            "filter": data,
-            "cached_drivers": [
-                driver for driver in payload.drivers if driver.strip().upper() not in missing_drivers
-            ],
-        }
-    except HTTPException:
-        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Gagal mengirim perintah ke Kafka: {e}")
+        logger.exception("Gagal mengirim perintah ke Kafka")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Gagal mengirim perintah ke Kafka: {e}",
+        )
+
+    return {
+        "status": "applied",
+        "filter": data,
+        "cached_drivers": [
+            driver for driver in payload.drivers if driver.strip().upper() not in missing_drivers
+        ],
+    }

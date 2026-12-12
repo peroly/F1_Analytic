@@ -1,5 +1,6 @@
+from datetime import datetime, timezone
 from typing import Optional
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 from ..database import get_database
 
 router = APIRouter(prefix="/api/v1/telemetry", tags=["Telemetry"])
@@ -47,19 +48,36 @@ def get_latest_telemetry(
     drivers: Optional[str] = Query(None, description="Pisahkan dengan koma, misal VER,LEC"),
     lap_number: Optional[int] = Query(None, description="Filter nomor lap tertentu"),
     max_lap: Optional[int] = Query(None, ge=1, le=78),
-    limit: int = Query(100, ge=1, le=10000),
+    since_ts: Optional[str] = Query(None, description="Ambil data mulai timestamp ISO ini (inkremental)"),
+    limit: int = Query(100, ge=1, le=50000),
 ):
     db = get_database()
     query_filter = _build_query_filter(year, grand_prix, session, drivers, lap_number, max_lap)
 
-    cursor = (
-        db["telemetry_live"]
-        .find(query_filter, {"_id": 0})
-        .sort("timestamp", -1)
-        .limit(limit)
-    )
-    records = list(cursor)
-    records.reverse()
+    if since_ts:
+        try:
+            since_dt = datetime.fromisoformat(since_ts.replace("Z", "+00:00"))
+            if since_dt.tzinfo is None:
+                since_dt = since_dt.replace(tzinfo=timezone.utc)
+        except ValueError:
+            raise HTTPException(status_code=422, detail=f"Format since_ts tidak valid: {since_ts}")
+
+        query_filter["timestamp"] = {"$gte": since_dt}
+        records = list(
+            db["telemetry_live"]
+            .find(query_filter, {"_id": 0})
+            .sort("timestamp", 1)
+            .limit(limit)
+        )
+    else:
+        cursor = (
+            db["telemetry_live"]
+            .find(query_filter, {"_id": 0})
+            .sort("timestamp", -1)
+            .limit(limit)
+        )
+        records = list(cursor)
+        records.reverse()
 
     return {"count": len(records), "filter": query_filter, "data": records}
 

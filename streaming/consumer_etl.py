@@ -66,10 +66,17 @@ def connect_mongodb():
     client.admin.command("ping")
     db = client[MONGO_DB_NAME]
     collection = db[MONGO_COLLECTION_NAME]
-    db["stream_cache"].create_index(
-        [("session_id", 1), ("driver_code", 1)],
-        unique=True,
+    existing_indexes = db["stream_cache"].index_information()
+    has_session_driver_index = any(
+        idx.get("key") == [("session_id", 1), ("driver_code", 1)]
+        for idx in existing_indexes.values()
     )
+    if not has_session_driver_index:
+        db["stream_cache"].create_index(
+            [("session_id", 1), ("driver_code", 1)],
+            unique=True,
+            name="idx_stream_cache_session_driver",
+        )
     logger.info(f"Terhubung ke MongoDB -> {MONGO_DB_NAME}.{MONGO_COLLECTION_NAME}")
     return client, collection
 
@@ -95,6 +102,62 @@ def save_session_completion(collection, payload: dict) -> None:
     )
 
 
+def _flush_telemetry_batch(collection, docs_batch: list[dict]) -> int:
+    if not docs_batch:
+        return 0
+    try:
+        result = collection.insert_many(docs_batch, ordered=False)
+        return len(result.inserted_ids)
+    except PyMongoError as db_err:
+        logger.error(f"Gagal menyimpan batch dokumen ke MongoDB: {db_err}")
+        return 0
+
+
+def process_message_batch(collection, raw_messages: list, processed_count: int) -> int:
+    pending_docs: list[dict] = []
+    last_doc: dict | None = None
+
+    def flush_pending() -> None:
+        nonlocal processed_count, pending_docs
+        if not pending_docs:
+            return
+        prev_bucket = processed_count // 25
+        inserted = _flush_telemetry_batch(collection, pending_docs)
+        processed_count += inserted
+        if inserted > 0 and processed_count // 25 > prev_bucket and last_doc is not None:
+            meta = last_doc["metadata"]
+            logger.info(
+                f"[{processed_count} tersimpan] Session: {meta['session_id']} | "
+                f"Driver: {meta['driver_code']} | Lap: {last_doc['lap_number']} | "
+                f"Speed: {last_doc['speed']} km/h"
+            )
+        pending_docs = []
+
+    for raw_payload in raw_messages:
+        if not isinstance(raw_payload, dict):
+            logger.warning("Pesan dilewati karena payload bukan dict.")
+            continue
+
+        if raw_payload.get("event_type") == "session_complete":
+            flush_pending()
+            try:
+                save_session_completion(collection, raw_payload)
+            except PyMongoError as db_err:
+                logger.error(f"Gagal menyimpan status cache sesi: {db_err}")
+            continue
+
+        cleaned_doc = clean_telemetry_data(raw_payload)
+        if cleaned_doc is None:
+            logger.warning("Pesan dilewati karena format payload tidak valid.")
+            continue
+
+        pending_docs.append(cleaned_doc)
+        last_doc = cleaned_doc
+
+    flush_pending()
+    return processed_count
+
+
 def run_etl_consumer():
     mongo_client, collection = connect_mongodb()
     consumer = create_kafka_consumer(KAFKA_BOOTSTRAP_SERVERS, KAFKA_TOPIC)
@@ -103,34 +166,16 @@ def run_etl_consumer():
     processed_count = 0
 
     try:
-        for message in consumer:
-            raw_payload = message.value
-            if raw_payload.get("event_type") == "session_complete":
-                try:
-                    save_session_completion(collection, raw_payload)
-                except PyMongoError as db_err:
-                    logger.error(f"Gagal menyimpan status cache sesi: {db_err}")
+        while True:
+            records = consumer.poll(timeout_ms=100, max_records=100)
+            if not records:
                 continue
-
-            cleaned_doc = clean_telemetry_data(raw_payload)
-
-            if cleaned_doc is None:
-                logger.warning("Pesan dilewati karena format payload tidak valid.")
-                continue
-
-            try:
-                collection.insert_one(cleaned_doc)
-                processed_count += 1
-
-                if processed_count % 25 == 0:
-                    meta = cleaned_doc["metadata"]
-                    logger.info(
-                        f"[{processed_count} tersimpan] Session: {meta['session_id']} | "
-                        f"Driver: {meta['driver_code']} | Lap: {cleaned_doc['lap_number']} | "
-                        f"Speed: {cleaned_doc['speed']} km/h"
-                    )
-            except PyMongoError as db_err:
-                logger.error(f"Gagal menyimpan dokumen ke MongoDB: {db_err}")
+            raw_messages = [
+                message.value
+                for messages in records.values()
+                for message in messages
+            ]
+            processed_count = process_message_batch(collection, raw_messages, processed_count)
 
     except KeyboardInterrupt:
         logger.info("ETL Consumer dihentikan secara manual oleh pengguna (Ctrl+C).")
