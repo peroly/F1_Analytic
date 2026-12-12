@@ -1,14 +1,25 @@
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Literal, Optional
-
+from dotenv import load_dotenv
 import fastf1
 from fastapi import APIRouter, HTTPException, Query
 from kafka import KafkaProducer
 from pydantic import BaseModel, Field
 
 from ..database import get_database
+
+ROOT_DIR = Path(__file__).resolve().parents[2]
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+load_dotenv()
+
+from streaming.f1_auth import enable_f1_auto_login
+
+enable_f1_auto_login()
 
 router = APIRouter(prefix="/api/v1", tags=["Dynamic Filters & Stream Control"])
 

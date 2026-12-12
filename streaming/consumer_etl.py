@@ -10,6 +10,9 @@ import kafka.errors as kafka_errors
 from kafka import KafkaConsumer
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
+from dotenv import load_dotenv
+
+load_dotenv()
 
 CURRENT_DIR = Path(__file__).resolve().parent
 if str(CURRENT_DIR) not in sys.path:

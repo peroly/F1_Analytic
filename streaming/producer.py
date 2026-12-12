@@ -2,15 +2,25 @@ import json
 import logging
 import os
 import queue
+import sys
 import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-
+from dotenv import load_dotenv
 import fastf1
 import pandas as pd
 import kafka.errors as kafka_errors
 from kafka import KafkaConsumer, KafkaProducer
+from streaming.f1_auth import enable_f1_auto_login
+
+ROOT_DIR = Path(__file__).resolve().parents[1]
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+load_dotenv()
+
+enable_f1_auto_login()
 
 # Konfigurasi Logging
 logging.basicConfig(

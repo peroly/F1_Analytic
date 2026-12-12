@@ -13,6 +13,7 @@ import {
   extractAvailableLaps,
   extractDriverTeams,
 } from "../utils/dataProcessor";
+import TelemetrySummary from "./TelemetrySummary";
 
 const POLL_INTERVAL = 2000; // 2 detik
 
@@ -180,6 +181,15 @@ export default function Dashboard() {
       <main className="main-content">
         {chartData.length > 0 ? (
           <>
+            <TelemetrySummary
+              year={activeFilter?.year}
+              grandPrix={activeFilter?.grandPrix}
+              session={activeFilter?.session}
+              drivers={selectedDrivers}
+              driverTeams={driverTeams}
+              lapNumber={selectedLap}
+              refreshTrigger={dataCount}
+            />
             <SpeedChart
               data={chartData}
               driverCodes={selectedDrivers}
