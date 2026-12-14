@@ -354,6 +354,33 @@ body {
   line-height: 1.6;
 }
 
+.telemetry-loading-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 620px;
+  gap: 12px;
+  color: var(--text-primary);
+  font-size: 14px;
+}
+
+.telemetry-loader {
+  width: 88px;
+  height: 88px;
+  border: 5px solid #c5cfcc;
+  border-top-color: hsl(0, 85%, 41%);
+  border-right-color: hsl(0, 85%, 41%);
+  border-radius: 50%;
+  animation: telemetry-loader-spin 1s linear infinite;
+}
+
+@keyframes telemetry-loader-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .loading-spinner {
   display: inline-block;
   width: 16px;

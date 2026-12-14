@@ -409,7 +409,7 @@ Terminal 5: cd frontend && npm run dev                      ← Dashboard (port 
 
 1. **Pilih Tahun** — Dropdown Grand Prix otomatis terisi sesuai kalender resmi tahun tersebut.
 2. **Pilih Grand Prix & Sesi** — Dropdown pembalap otomatis terisi daftar pembalap yang turun di balapan tersebut.
-3. **Pilih 2 Pembalap** — Untuk perbandingan head-to-head (maks. 2 pembalap).
+3. **Pilih Pembalap** — Pilih satu sampai maksimal 25 pembalap untuk dianalisis bersama.
 4. **Klik "Apply Filter"** — Dashboard akan memicu streaming data baru dan menampilkan grafik.
 5. **Pilih Lap** — Gunakan dropdown Lap untuk membandingkan lap tertentu.
 6. **Fastest Lap Compare** — Gunakan tombol ini untuk menyelaraskan lap tercepat masing-masing pembalap, terutama untuk sesi Qualifying/Sprint Qualifying.
