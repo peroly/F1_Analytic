@@ -4,13 +4,214 @@ Sistem analitik data telemetri Formula 1 secara real-time menggunakan **Apache K
 
 ## Arsitektur
 
+```mermaid
+flowchart TB
+    UI[React Dashboard]
+    API[FastAPI Backend]
+    KC[[f1-stream-control]]
+    P[Producer]
+    F1[FastF1]
+    KT[[f1-telemetry-live]]
+    ETL[Consumer ETL]
+    DB[(MongoDB)]
+
+    UI <-->|REST, polling 250 ms| API
+    API -->|① filter sesi| KC
+    KC -->|② consume| P
+    P <-->|③ load sesi & telemetry| F1
+    P -->|④ produce| KT
+    KT -->|⑤ consume| ETL
+    ETL -->|⑥ insert_many| DB
+    DB -->|query & cek stream_cache| API
 ```
-FastF1 API ──► Producer ──► Kafka ──► Consumer ETL ──► MongoDB (Time-Series)
-                                                            │
-                                                      FastAPI Backend
-                                                            │
-                                                      React Dashboard
+
+## Alur Kerja Sistem
+
+Sistem memiliki dua alur yang berjalan bersamaan: alur kontrol dari dashboard ke producer, dan alur data telemetry dari FastF1 menuju MongoDB lalu kembali ke dashboard melalui API.
+
+### 1. Pengguna memilih sesi
+
+1. Frontend memanggil `GET /api/v1/f1/schedule?year=...` untuk mengisi daftar Grand Prix.
+2. Setelah Grand Prix dan sesi dipilih, frontend memanggil `GET /api/v1/f1/drivers` untuk mengambil pembalap yang tersedia.
+3. Pengguna memilih satu atau beberapa pembalap serta batas `Maks Lap (Stream)`.
+4. Tombol **Apply Filter** mengirim `POST /api/v1/stream/control`.
+
+### 2. Backend memeriksa cache dan mengirim perintah Kafka
+
+FastAPI melakukan beberapa validasi:
+
+- Memastikan tahun, sesi, pembalap, dan batas lap valid.
+- Membentuk `session_id`, misalnya `2026_monte_carlo_q`.
+- Memeriksa collection `stream_cache` berdasarkan kombinasi sesi dan pembalap.
+- Jika sebagian lap sudah tersedia, hanya lap yang belum tersimpan yang diminta melalui `start_laps`.
+- Jika seluruh pilihan sudah tersedia, backend mengembalikan status `cached` tanpa memulai pengambilan data baru.
+
+Jika masih ada data yang diperlukan, backend mengirim pesan JSON ke topic `f1-stream-control`:
+
+```json
+{
+  "filtered_year": 2026,
+  "grand_prix": "Monaco",
+  "session": "Q",
+  "drivers": ["ANT", "VER"],
+  "max_laps": 5,
+  "start_laps": {"ANT": 1, "VER": 1}
+}
 ```
+
+### 3. Producer mengambil dan memproses data FastF1
+
+`streaming/producer.py` menunggu pesan kontrol, kemudian:
+
+1. Memanggil FastF1 untuk memuat sesi yang diminta.
+2. Memvalidasi bahwa kode pembalap benar-benar tersedia pada sesi tersebut.
+3. Mengambil data lap pembalap sesuai `start_laps` dan `max_laps`.
+4. Mengambil telemetry lap melalui `lap.get_telemetry()`.
+5. Melakukan downsampling telemetry agar aliran data tidak terlalu berat.
+6. Membentuk tiga tipe pesan untuk topic `f1-telemetry-live`:
+   - `telemetry`: titik posisi dan telemetry per waktu.
+   - `lap_time`: ringkasan `LapTime`, waktu sektor, compound, tyre life, pit marker, dan status akurasi.
+7. Mengirim `session_complete` untuk setiap pembalap setelah seluruh lap selesai.
+
+Contoh pesan telemetry yang dikirim producer:
+
+```json
+{
+  "timestamp": "2026-06-06T15:00:00+00:00",
+  "race_info": {"year": 2026, "grand_prix": "Monaco", "session": "Q"},
+  "driver": "VER",
+  "team": "Red Bull Racing",
+  "lap_number": 25,
+  "compound": "SOFT",
+  "tyre_life": 3,
+  "session_time_sec": 4875.394,
+  "telemetry": {
+    "speed": 270,
+    "rpm": 12480,
+    "gear": 7,
+    "throttle": 100,
+    "brake": false,
+    "drs": 0,
+    "distance": 3299,
+    "x": 123.4,
+    "y": -56.7,
+    "z": 0
+  }
+}
+```
+
+### 4. Kafka menjadi buffer streaming
+
+Kafka memisahkan producer dan consumer sehingga keduanya tidak harus bekerja pada kecepatan yang sama.
+
+| Topic | Producer | Consumer | Isi |
+|-------|----------|----------|-----|
+| `f1-stream-control` | FastAPI | Producer | Permintaan sesi, pembalap, dan batas lap |
+| `f1-telemetry-live` | Producer | Consumer ETL | Telemetry, ringkasan lap, dan marker selesai sesi |
+
+Consumer ETL harus dijalankan sebelum producer agar pesan tidak terlewat ketika consumer menggunakan offset awal `latest`.
+
+### 5. Consumer ETL membersihkan data
+
+`streaming/consumer_etl.py` melakukan polling topic telemetry, lalu membedakan pesan berdasarkan `event_type`:
+
+- Pesan tanpa `event_type` dianggap sebagai telemetry biasa dan diproses oleh `clean_telemetry_data()`.
+- Pesan `event_type: "lap_time"` diproses oleh `clean_lap_time_data()`.
+- Pesan `event_type: "session_complete"` digunakan untuk memperbarui cache sesi.
+
+Proses cleaning meliputi:
+
+- Normalisasi timestamp menjadi UTC.
+- Pembentukan metadata sesi dan driver.
+- Konversi tipe data string/NumPy/Pandas menjadi tipe JSON/Python.
+- Pembatasan nilai speed, throttle, dan gear ke rentang yang masuk akal.
+- Normalisasi compound dan driver code menjadi huruf kapital.
+- Validasi nomor lap dan waktu sektor.
+- Konversi pit marker serta `is_accurate` menjadi boolean.
+
+Data yang valid dikumpulkan dalam batch dan dikirim menggunakan `insert_many()` agar penulisan ke MongoDB lebih efisien.
+
+### 6. Data pipeline ke MongoDB
+
+MongoDB menggunakan tiga collection utama:
+
+#### `telemetry_live`
+
+Collection time-series untuk titik telemetry. Setiap dokumen menyimpan satu titik dari satu pembalap:
+
+```text
+timestamp
+metadata.session_id
+metadata.driver_code
+metadata.year
+metadata.grand_prix
+metadata.session
+metadata.team
+lap_number
+compound
+tyre_life
+session_time_sec
+speed, rpm, gear, throttle, brake, drs
+distance
+location.x, location.y, location.z
+```
+
+#### `lap_times`
+
+Collection time-series untuk satu ringkasan per lap dan pembalap:
+
+```text
+timestamp
+metadata.session_id
+metadata.driver_code
+metadata.team
+lap_number
+lap_time_sec
+sector_1_sec, sector_2_sec, sector_3_sec
+compound
+tyre_life
+is_pit_in, is_pit_out
+track_status
+is_accurate
+```
+
+#### `stream_cache`
+
+Collection biasa untuk menandai progres pemrosesan sesi:
+
+```text
+session_id
+driver_code
+max_laps
+completed_at
+```
+
+Saat `session_complete` diterima, consumer menjalankan update dengan `$max` pada `max_laps`. Dengan demikian, permintaan berikutnya dapat melanjutkan dari lap terakhir tanpa mengulang seluruh sesi.
+
+### 7. Backend membaca MongoDB
+
+FastAPI membaca collection sesuai kebutuhan frontend:
+
+- `/telemetry/latest` mengambil telemetry terbaru secara incremental menggunakan `since_ts`.
+- `/telemetry/summary` menghitung top speed, average speed, throttle, braking ratio, dan RPM melalui aggregation pipeline.
+- `/laps/fastest` mengambil lap tercepat per pembalap setelah deduplikasi berdasarkan `(driver_code, lap_number)`.
+- `/laps/pace` mengembalikan waktu lap dan tren pace/degradasi per stint.
+- `/laps/sectors` menghitung best sector dan theoretical best lap.
+
+Untuk mencegah duplikasi pada collection `lap_times`, endpoint lap mengurutkan dokumen terbaru lalu mengambil satu dokumen terakhir untuk setiap kombinasi driver dan nomor lap.
+
+### 8. Frontend melakukan polling dan visualisasi
+
+Setelah filter diterapkan, `Dashboard.jsx` melakukan polling setiap 250 ms:
+
+1. Request pertama mengambil data berdasarkan sesi, pembalap, dan `max_lap`.
+2. Request berikutnya mengirim `since_ts` dari timestamp terakhir yang sudah diterima.
+3. Frontend melakukan deduplikasi berdasarkan driver, lap, session time, dan distance.
+4. Data diproses menjadi bin distance untuk grafik telemetry.
+5. Track map menginterpolasi posisi pembalap berdasarkan `session_time_sec`.
+6. `LapAnalytics.jsx` mengambil data pace, sektor, dan fastest lap dari endpoint lap.
+
+Dengan pola ini, MongoDB menjadi sumber data persisten, Kafka menjadi buffer streaming, dan frontend tidak perlu mengakses FastF1 secara langsung.
 
 ## Prasyarat
 
@@ -37,7 +238,32 @@ git clone <URL_REPOSITORY>
 cd F1_Analytic
 ```
 
-### 2. Jalankan Docker Container (Zookeeper, Kafka, MongoDB)
+### 2. Siapkan Environment Variables
+
+Salin template konfigurasi ke `.env` pada root project:
+
+```bash
+cp .env.example .env
+```
+
+Nilai penting yang dapat disesuaikan:
+
+| Variable | Default | Dipakai oleh |
+|----------|---------|--------------|
+| `KAFKA_BOOTSTRAP_SERVERS` | `localhost:9092` | Producer, consumer, backend |
+| `KAFKA_TOPIC` | `f1-telemetry-live` | Producer dan consumer |
+| `KAFKA_CONTROL_TOPIC` | `f1-stream-control` | Frontend melalui backend dan producer |
+| `KAFKA_GROUP_ID` | `f1-etl-mongo-group` | Consumer ETL |
+| `KAFKA_OFFSET_RESET` | `latest` | Consumer ETL |
+| `MONGO_URI` | URI MongoDB lokal | Backend dan consumer |
+| `MONGO_DB` | `f1_analytics` | Backend dan consumer |
+| `MONGO_COLLECTION` | `telemetry_live` | Consumer telemetry |
+| `STREAM_DELAY` | `0.18` | Kecepatan simulasi streaming |
+| `F1_EMAIL` / `F1_PASSWORD` | kosong | Login FastF1 jika diperlukan |
+
+Jangan commit file `.env` atau mengisi kredensial asli ke `.env.example`. Gunakan file `.env` lokal untuk konfigurasi pribadi.
+
+### 3. Jalankan Docker Container (Zookeeper, Kafka, MongoDB)
 
 Jalankan infrastruktur (Zookeeper, Kafka, dan MongoDB) menggunakan Docker Compose:
 
@@ -53,6 +279,8 @@ docker compose ps
 
 Pastikan ketiga container (`zookeeper`, `kafka`, `mongodb`) berstatus **running**.
 
+Panduan ini menjalankan backend, producer, consumer, dan frontend secara lokal agar mudah dikembangkan dan di-debug. Docker Compose digunakan untuk infrastruktur Kafka, Zookeeper, dan MongoDB.
+
 > [!TIP]
 > Anda bisa mengecek log masing-masing container dengan:
 > ```bash
@@ -61,7 +289,7 @@ Pastikan ketiga container (`zookeeper`, `kafka`, `mongodb`) berstatus **running*
 > docker compose logs mongodb
 > ```
 
-### 3. Buat Virtual Environment Python
+### 4. Buat Virtual Environment Python
 
 ```bash
 python -m venv venv
@@ -82,13 +310,13 @@ Aktifkan virtual environment:
   source venv/bin/activate
   ```
 
-### 4. Install Dependencies Python
+### 5. Install Dependencies Python
 
 ```bash
 pip install -r requirements.txt
 ```
 
-### 5. Jalankan Producer (Streaming Data Telemetri ke Kafka)
+### 6. Jalankan Producer (Streaming Data Telemetri ke Kafka)
 
 Buka terminal baru (pastikan virtual environment aktif), lalu jalankan:
 
@@ -104,18 +332,18 @@ Producer akan:
 > [!NOTE]
 > Pada kunjungan pertama ke suatu sesi, FastF1 mengunduh data dan menyimpan cache lokal di folder `cache/`. Proses ini bisa memakan waktu beberapa menit tergantung koneksi internet. Data telemetri hanya disimpan untuk pembalap dan lap yang dipilih. Sesi yang sudah selesai diproses digunakan kembali dari MongoDB; jika batas lap ditambah, producer melanjutkan dari lap berikutnya.
 
-**Environment variables opsional:**
+**Environment variables tambahan:**
 
 | Variable | Default | Keterangan |
 |----------|---------|------------|
 | `KAFKA_BOOTSTRAP_SERVERS` | `localhost:9092` | Alamat Kafka broker |
 | `KAFKA_TOPIC` | `f1-telemetry-live` | Nama Kafka topic |
 | `KAFKA_CONTROL_TOPIC` | `f1-stream-control` | Topic permintaan sesi dari dashboard |
-| `STREAM_DELAY` | `0.05` | Jeda antar pesan (detik). Gunakan `0.25`-`0.5` untuk demo live |
+| `STREAM_DELAY` | `0.18` | Jeda antar batch pesan (detik). Gunakan `0.25`-`0.5` untuk demo live |
 
 Pilih minimal satu pembalap di dashboard. Batas awal adalah 5 lap dan dapat diubah sebelum menekan **Apply Filter**.
 
-### 6. Jalankan Consumer ETL (Kafka → MongoDB)
+### 7. Jalankan Consumer ETL (Kafka → MongoDB)
 
 Buka terminal baru lagi (pastikan virtual environment aktif), lalu jalankan:
 
@@ -129,7 +357,7 @@ Consumer akan:
 - Menyimpan data ke MongoDB collection `telemetry_live` (Time-Series)
 - Menyimpan ringkasan waktu lap dan sektor ke collection `lap_times` (Time-Series)
 
-### 7. Jalankan FastAPI Backend
+### 8. Jalankan FastAPI Backend
 
 Buka terminal baru lagi (pastikan virtual environment aktif), lalu jalankan:
 
@@ -143,7 +371,7 @@ Buka dokumentasi API interaktif di browser:
 - **Swagger UI:** [http://localhost:8000/docs](http://localhost:8000/docs)
 - **ReDoc:** [http://localhost:8000/redoc](http://localhost:8000/redoc)
 
-### 8. Jalankan Frontend Dashboard
+### 9. Jalankan Frontend Dashboard
 
 Buka terminal baru, masuk ke folder `frontend/`, install dependencies, dan jalankan dev server:
 
@@ -239,6 +467,38 @@ curl "http://localhost:8000/api/v1/f1/schedule?year=2024"
 # Lihat lap tercepat VER dan LEC
 curl "http://localhost:8000/api/v1/laps/fastest?year=2024&grand_prix=Monza&session=R&drivers=VER,LEC"
 ```
+
+### Catatan Akurasi Analitik Lap
+
+- Waktu lap resmi berasal dari field `LapTime` FastF1 dan dikirim melalui event `lap_time`.
+- Lap pit, lap tidak akurat, dan lap dengan status lintasan tertentu harus diperlakukan hati-hati saat membaca tren pace.
+- Jika collection `lap_times` belum berisi data, frontend dapat menggunakan estimasi dari rentang timestamp telemetry. Estimasi tersebut bukan pengganti waktu lap resmi karena downsampling dapat menghilangkan sample awal/akhir lap.
+- Untuk hasil fastest lap dan sektor yang akurat, jalankan consumer ETL sebelum producer dan pastikan log menunjukkan pesan `lap_times tersimpan`.
+
+## Pengujian
+
+Aktifkan virtual environment terlebih dahulu, lalu jalankan test backend dan streaming:
+
+```bash
+venv/bin/python -m unittest discover -s backend -p 'test_*.py' -v
+venv/bin/python -m unittest discover -s streaming -p 'test_*.py' -v
+```
+
+Untuk Windows, gunakan interpreter dari environment aktif:
+
+```powershell
+python -m unittest discover -s backend -p "test_*.py" -v
+python -m unittest discover -s streaming -p "test_*.py" -v
+```
+
+Build frontend:
+
+```bash
+cd frontend
+npm run build
+```
+
+Test yang membutuhkan broker Kafka atau MongoDB aktif harus dijalankan setelah service Docker tersedia.
 
 ---
 
