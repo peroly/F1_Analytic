@@ -422,7 +422,6 @@ export default function Dashboard() {
             drivers={selectedDrivers}
             driverTeams={driverTeams}
             refreshTrigger={dataCount}
-            rawData={rawData}
             isFastestCompare={isFastestCompare}
             onJumpToLap={handleJumpToLap}
             onToggleFastestCompare={handleToggleFastestCompare}

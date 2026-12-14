@@ -14,7 +14,6 @@ import {
   fetchLapSectors,
 } from "../api/f1Api";
 import { getDriverColor } from "../constants/teamColors";
-import { computeFallbackFastestLaps } from "../utils/dataProcessor";
 
 function formatLapTime(seconds) {
   if (seconds == null || !Number.isFinite(seconds) || seconds <= 0) return "—";
@@ -85,7 +84,6 @@ export default function LapAnalytics({
   drivers,
   driverTeams,
   refreshTrigger,
-  rawData,
   isFastestCompare,
   onJumpToLap,
   onToggleFastestCompare,
@@ -150,29 +148,15 @@ export default function LapAnalytics({
     return () => controller.abort();
   }, [year, grandPrix, session, drivers, excludePit, refreshTrigger]);
 
-  // Fallback ke kalkulasi dari rawData jika koleksi lap_times masih kosong
-  const fallbackFastest = useMemo(
-    () => computeFallbackFastestLaps(rawData, drivers),
-    [rawData, drivers]
-  );
-
   const effectiveByDriver = useMemo(
-    () => ({
-      ...fallbackFastest.byDriver,
-      ...(fastestData.fastest_by_driver || {}),
-    }),
-    [fallbackFastest.byDriver, fastestData.fastest_by_driver]
+    () => fastestData.fastest_by_driver || {},
+    [fastestData.fastest_by_driver]
   );
 
-  const effectiveOverallFastest = useMemo(() => {
-    if (fastestData.overall_fastest) return fastestData.overall_fastest;
-    if (fallbackFastest.overall) return fallbackFastest.overall;
-    return Object.values(effectiveByDriver).reduce(
-      (best, item) =>
-        !best || item.lap_time_sec < best.lap_time_sec ? item : best,
-      null
-    );
-  }, [fastestData.overall_fastest, fallbackFastest.overall, effectiveByDriver]);
+  // Fastest lap hanya boleh berasal dari LapTime resmi yang disimpan di
+  // collection lap_times; telemetry sudah di-downsample sehingga rentang
+  // timestamp-nya dapat lebih pendek dari waktu lap sebenarnya.
+  const effectiveOverallFastest = fastestData.overall_fastest || null;
 
   const fastestLapMap = useMemo(() => {
     const map = {};

@@ -472,7 +472,7 @@ curl "http://localhost:8000/api/v1/laps/fastest?year=2024&grand_prix=Monza&sessi
 
 - Waktu lap resmi berasal dari field `LapTime` FastF1 dan dikirim melalui event `lap_time`.
 - Lap pit, lap tidak akurat, dan lap dengan status lintasan tertentu harus diperlakukan hati-hati saat membaca tren pace.
-- Jika collection `lap_times` belum berisi data, frontend dapat menggunakan estimasi dari rentang timestamp telemetry. Estimasi tersebut bukan pengganti waktu lap resmi karena downsampling dapat menghilangkan sample awal/akhir lap.
+- Fastest lap dan analisis sektor hanya ditampilkan setelah collection `lap_times` berisi `LapTime` resmi FastF1; frontend tidak mengestimasi waktu dari rentang timestamp telemetry yang sudah di-downsample.
 - Untuk hasil fastest lap dan sektor yang akurat, jalankan consumer ETL sebelum producer dan pastikan log menunjukkan pesan `lap_times tersimpan`.
 
 ## Pengujian
