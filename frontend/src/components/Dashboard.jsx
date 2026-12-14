@@ -14,6 +14,7 @@ import {
   extractDriverTeams,
 } from "../utils/dataProcessor";
 import TelemetrySummary from "./TelemetrySummary";
+import TrackMap from "./TrackMap";
 
 const POLL_INTERVAL = 500; // 0.5 detik untuk update live yang responsif
 
@@ -232,7 +233,7 @@ export default function Dashboard() {
     <div className="dashboard">
       {/* ── Header ── */}
       <header className="dashboard-header">
-        <h1>🏎️ F1 Telemetry Dashboard</h1>
+        <h1>F1 Telemetry Dashboard</h1>
         <div className="status-bar">
           <span>
             <span className={`status-dot ${statusClass}`} />
@@ -281,6 +282,16 @@ export default function Dashboard() {
               lapNumber={selectedLap}
               refreshTrigger={dataCount}
             />
+            <TrackMap
+              rawData={rawData}
+              driverCodes={selectedDrivers}
+              driverTeams={driverTeams}
+              selectedLap={selectedLap}
+              year={activeFilter?.year}
+              grandPrix={activeFilter?.grandPrix}
+              session={activeFilter?.session}
+              isStreaming={isStreaming && !isPaused}
+            />
             <SpeedChart
               data={chartData}
               driverCodes={selectedDrivers}
@@ -309,7 +320,6 @@ export default function Dashboard() {
           </>
         ) : (
           <div className="empty-state">
-            <div className="icon">📊</div>
             <h3>
               {isStreaming
                 ? "Memuat Telemetri Sesi"

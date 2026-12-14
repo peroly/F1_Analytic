@@ -93,7 +93,7 @@ export function SpeedChart({ data, driverCodes, driverTeams }) {
   return (
     <div className="chart-card">
       <h3>
-        <span className="chart-icon">🏎️</span> Speed vs Distance (km/h)
+        Speed vs Distance (km/h)
       </h3>
       <ChartLegend driverCodes={driverCodes} styles={styles} />
       <ResponsiveContainer width="100%" height={300}>
@@ -141,7 +141,7 @@ export function ThrottleChart({ data, driverCodes, driverTeams }) {
   return (
     <div className="chart-card">
       <h3>
-        <span className="chart-icon">⚡</span> Throttle vs Distance (%)
+        Throttle vs Distance (%)
       </h3>
       <ChartLegend driverCodes={driverCodes} styles={styles} />
       <ResponsiveContainer width="100%" height={200}>
@@ -187,7 +187,7 @@ export function BrakeChart({ data, driverCodes, driverTeams }) {
   return (
     <div className="chart-card">
       <h3>
-        <span className="chart-icon">🛑</span> Brake Zone vs Distance
+        Brake Zone vs Distance
       </h3>
       <ChartLegend driverCodes={driverCodes} styles={styles} />
       <ResponsiveContainer width="100%" height={150}>
@@ -233,7 +233,7 @@ export function GearChart({ data, driverCodes, driverTeams }) {
   return (
     <div className="chart-card">
       <h3>
-        <span className="chart-icon">⚙️</span> Gear vs Distance
+        Gear vs Distance
       </h3>
       <ChartLegend driverCodes={driverCodes} styles={styles} />
       <ResponsiveContainer width="100%" height={180}>
@@ -277,7 +277,7 @@ export function RPMChart({ data, driverCodes, driverTeams }) {
   return (
     <div className="chart-card">
       <h3>
-        <span className="chart-icon">🔄</span> RPM vs Distance
+        RPM vs Distance
       </h3>
       <ChartLegend driverCodes={driverCodes} styles={styles} />
       <ResponsiveContainer width="100%" height={200}>

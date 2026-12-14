@@ -1,4 +1,4 @@
-# 🏎️ F1 Telemetry Analytics
+# F1 Telemetry Analytics
 
 Sistem analitik data telemetri Formula 1 secara real-time menggunakan **Apache Kafka**, **MongoDB Time-Series**, **FastAPI**, dan **React + Recharts**. Data telemetri (kecepatan, RPM, gear, throttle, brake, DRS, posisi) di-stream dari sesi balapan historis melalui pipeline Kafka, dibersihkan oleh ETL consumer, lalu disimpan ke MongoDB dan divisualisasikan melalui dashboard interaktif.
 

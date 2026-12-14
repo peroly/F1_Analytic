@@ -102,7 +102,7 @@ export default function FilterPanel({
 
   return (
     <aside className="sidebar">
-      <h2>🔧 Filter Telemetri</h2>
+      <h2>Filter Telemetri</h2>
 
       {error && (
         <div
@@ -284,7 +284,7 @@ export default function FilterPanel({
         onClick={handleApply}
         disabled={!canStartStream || isLoading}
       >
-        {isLoading ? "Memuat..." : "🚀 Apply Filter"}
+        {isLoading ? "Memuat..." : "Apply Filter"}
       </button>
       {!selectedDrivers.length && canApply && (
         <div className="max-drivers-hint">
