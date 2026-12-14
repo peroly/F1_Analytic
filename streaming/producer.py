@@ -100,6 +100,20 @@ def sanitize_value(val):
     return val.item() if hasattr(val, "item") else val
 
 
+def _timedelta_to_seconds(val) -> float | None:
+    """Mengonversi Timedelta/angka ke detik float, atau None jika tidak valid."""
+    if val is None or pd.isna(val):
+        return None
+    if hasattr(val, "total_seconds"):
+        sec = float(val.total_seconds())
+        return round(sec, 3) if sec > 0 else None
+    try:
+        sec = float(val)
+        return round(sec, 3) if sec > 0 else None
+    except (ValueError, TypeError):
+        return None
+
+
 def _load_session_and_drivers(
     year: int,
     grand_prix: str,
@@ -135,6 +149,7 @@ def _extract_lap_frames(
     start_laps: dict[str, int] | None = None,
 ) -> pd.DataFrame:
     all_frames = []
+    lap_summaries = []
     for drv in all_drivers:
         drv_laps = session.laps.pick_drivers(drv)
         if drv_laps.empty:
@@ -165,6 +180,33 @@ def _extract_lap_frames(
                 tel_sampled["SessionTimeSec"] = session_sec
                 tel_sampled["LapTimeSec"] = session_sec - start_sec
                 all_frames.append(tel_sampled)
+
+                lap_time_sec = _timedelta_to_seconds(lap.get("LapTime"))
+                s1_sec = _timedelta_to_seconds(lap.get("Sector1Time"))
+                s2_sec = _timedelta_to_seconds(lap.get("Sector2Time"))
+                s3_sec = _timedelta_to_seconds(lap.get("Sector3Time"))
+                if any(v is not None for v in (lap_time_sec, s1_sec, s2_sec, s3_sec)):
+                    lap_summaries.append(
+                        {
+                            "driver": drv,
+                            "team": sanitize_value(lap.get("Team")),
+                            "lap_number": sanitize_value(lap.get("LapNumber")),
+                            "lap_time_sec": lap_time_sec,
+                            "sector_1_sec": s1_sec,
+                            "sector_2_sec": s2_sec,
+                            "sector_3_sec": s3_sec,
+                            "compound": sanitize_value(lap.get("Compound")),
+                            "tyre_life": sanitize_value(lap.get("TyreLife")),
+                            "is_pit_in": bool(pd.notna(lap.get("PitInTime"))),
+                            "is_pit_out": bool(pd.notna(lap.get("PitOutTime"))),
+                            "track_status": sanitize_value(lap.get("TrackStatus")),
+                            "is_accurate": (
+                                bool(lap.get("IsAccurate"))
+                                if pd.notna(lap.get("IsAccurate"))
+                                else True
+                            ),
+                        }
+                    )
             except Exception as error:
                 logger.warning(
                     f"Gagal mengambil telemetri {drv} lap {lap.get('LapNumber')}: {error}"
@@ -173,7 +215,9 @@ def _extract_lap_frames(
 
     if not all_frames:
         return pd.DataFrame()
-    return pd.concat(all_frames, ignore_index=True)
+    combined = pd.concat(all_frames, ignore_index=True)
+    combined.attrs["lap_summaries"] = lap_summaries
+    return combined
 
 
 def extract_all_drivers_telemetry(
@@ -231,7 +275,10 @@ def iter_telemetry_by_lap(
             start_laps=start_laps,
         )
         if not lap_df.empty:
-            yield lap_num, lap_df.sort_values(["LapTimeSec", "SessionTimeSec"]).reset_index(drop=True)
+            summaries = lap_df.attrs.get("lap_summaries", [])
+            sorted_df = lap_df.sort_values(["LapTimeSec", "SessionTimeSec"]).reset_index(drop=True)
+            sorted_df.attrs["lap_summaries"] = summaries
+            yield lap_num, sorted_df
 
 
 def _build_telemetry_payload(row: pd.Series, year: int, grand_prix: str, session_type: str) -> dict:
@@ -260,6 +307,19 @@ def _build_telemetry_payload(row: pd.Series, year: int, grand_prix: str, session
             "y": sanitize_value(row.get("Y")),
             "z": sanitize_value(row.get("Z")),
         },
+    }
+
+
+def _build_lap_time_payload(summary: dict, year: int, grand_prix: str, session_type: str) -> dict:
+    return {
+        "event_type": "lap_time",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "race_info": {
+            "year": year,
+            "grand_prix": grand_prix,
+            "session": session_type,
+        },
+        **summary,
     }
 
 
@@ -327,6 +387,13 @@ def stream_request(
 
         if aborted:
             break
+
+        lap_summaries = dataframe.attrs.get("lap_summaries") or []
+        if lap_summaries:
+            for summary in lap_summaries:
+                lap_payload = _build_lap_time_payload(summary, year, grand_prix, session_type)
+                producer.send(KAFKA_TOPIC, key=lap_payload["driver"], value=lap_payload)
+            producer.flush()
 
     if aborted:
         logger.info(

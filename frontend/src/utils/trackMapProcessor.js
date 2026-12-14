@@ -1,3 +1,5 @@
+import { matchesLapSelection } from "./dataProcessor";
+
 /**
  * Utilitas untuk memproses koordinat lokasi (x, y) dari telemetri FastF1
  * menjadi bentuk lintasan sirkuit (SVG space) dan posisi/interpolasi pembalap.
@@ -101,10 +103,10 @@ export function buildCircuitLayout(rawData, selectedLap = null) {
   }
 
   for (const group of cleanedGroups) {
-    // Beri sedikit prioritas pada selectedLap jika panjangnya sudah mendekati penuh (>= 97%)
+    // Beri sedikit prioritas pada lap terpilih jika panjangnya sudah mendekati penuh (>= 97%)
     const isSelectedLapComplete =
       selectedLap != null &&
-      group.lap === selectedLap &&
+      matchesLapSelection(group.driver, group.lap, selectedLap) &&
       group.distSpan >= globalMaxDistSpan * 0.97;
     const score =
       group.distSpan +
@@ -219,7 +221,7 @@ export function buildDriverTraces(rawData, driverCodes, selectedLap = null) {
   for (const pt of rawData) {
     const drv = pt.metadata?.driver_code;
     if (!drv || !perDriverRaw[drv]) continue;
-    if (selectedLap != null && pt.lap_number !== selectedLap) continue;
+    if (!matchesLapSelection(drv, pt.lap_number, selectedLap)) continue;
     if (!isFiniteCoord(pt)) continue;
     perDriverRaw[drv].push(pt);
   }
@@ -399,7 +401,7 @@ export function sliceTelemetryForTime(
   for (const pt of rawData) {
     const drv = pt.metadata?.driver_code;
     if (!drv || !driverSet.has(drv)) continue;
-    if (isSingleLap && pt.lap_number !== selectedLap) continue;
+    if (isSingleLap && !matchesLapSelection(drv, pt.lap_number, selectedLap)) continue;
 
     const cutoff = cutoffByDriver[drv];
     if (cutoff == null) continue;

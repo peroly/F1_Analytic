@@ -85,3 +85,35 @@ export async function applyStreamFilter({
   }
   return res.json();
 }
+
+function buildLapParams({ year, grandPrix, session, drivers, excludePit }) {
+  const params = new URLSearchParams({
+    year: String(year),
+    grand_prix: grandPrix,
+    session: session || "R",
+  });
+  if (drivers?.length) params.set("drivers", drivers.join(","));
+  if (excludePit != null) params.set("exclude_pit", String(excludePit));
+  return params;
+}
+
+export async function fetchLapPace({ year, grandPrix, session, drivers, excludePit = true, signal }) {
+  const params = buildLapParams({ year, grandPrix, session, drivers, excludePit });
+  const res = await fetch(`${BASE}/laps/pace?${params}`, { signal });
+  if (!res.ok) throw new Error("Gagal memuat tren pace");
+  return res.json();
+}
+
+export async function fetchLapSectors({ year, grandPrix, session, drivers, signal }) {
+  const params = buildLapParams({ year, grandPrix, session, drivers });
+  const res = await fetch(`${BASE}/laps/sectors?${params}`, { signal });
+  if (!res.ok) throw new Error("Gagal memuat analisis sektor");
+  return res.json();
+}
+
+export async function fetchFastestLaps({ year, grandPrix, session, drivers, signal }) {
+  const params = buildLapParams({ year, grandPrix, session, drivers });
+  const res = await fetch(`${BASE}/laps/fastest?${params}`, { signal });
+  if (!res.ok) throw new Error("Gagal memuat fastest lap");
+  return res.json();
+}

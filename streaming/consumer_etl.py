@@ -18,7 +18,7 @@ CURRENT_DIR = Path(__file__).resolve().parent
 if str(CURRENT_DIR) not in sys.path:
     sys.path.insert(0, str(CURRENT_DIR))
 
-from cleaner import clean_telemetry_data
+from cleaner import clean_lap_time_data, clean_telemetry_data
 
 logging.basicConfig(
     level=logging.INFO,
@@ -115,35 +115,51 @@ def _flush_telemetry_batch(collection, docs_batch: list[dict]) -> int:
 
 def process_message_batch(collection, raw_messages: list, processed_count: int) -> int:
     pending_docs: list[dict] = []
+    pending_lap_docs: list[dict] = []
     last_doc: dict | None = None
 
     def flush_pending() -> None:
-        nonlocal processed_count, pending_docs
-        if not pending_docs:
-            return
-        prev_bucket = processed_count // 25
-        inserted = _flush_telemetry_batch(collection, pending_docs)
-        processed_count += inserted
-        if inserted > 0 and processed_count // 25 > prev_bucket and last_doc is not None:
-            meta = last_doc["metadata"]
-            logger.info(
-                f"[{processed_count} tersimpan] Session: {meta['session_id']} | "
-                f"Driver: {meta['driver_code']} | Lap: {last_doc['lap_number']} | "
-                f"Speed: {last_doc['speed']} km/h"
-            )
-        pending_docs = []
+        nonlocal processed_count, pending_docs, pending_lap_docs
+        if pending_docs:
+            prev_bucket = processed_count // 25
+            inserted = _flush_telemetry_batch(collection, pending_docs)
+            processed_count += inserted
+            if inserted > 0 and processed_count // 25 > prev_bucket and last_doc is not None:
+                meta = last_doc["metadata"]
+                logger.info(
+                    f"[{processed_count} tersimpan] Session: {meta['session_id']} | "
+                    f"Driver: {meta['driver_code']} | Lap: {last_doc['lap_number']} | "
+                    f"Speed: {last_doc['speed']} km/h"
+                )
+            pending_docs = []
+
+        if pending_lap_docs:
+            lap_collection = collection.database["lap_times"]
+            inserted_laps = _flush_telemetry_batch(lap_collection, pending_lap_docs)
+            if inserted_laps > 0:
+                logger.info(f"[{inserted_laps} lap_times tersimpan]")
+            pending_lap_docs = []
 
     for raw_payload in raw_messages:
         if not isinstance(raw_payload, dict):
             logger.warning("Pesan dilewati karena payload bukan dict.")
             continue
 
-        if raw_payload.get("event_type") == "session_complete":
+        event_type = raw_payload.get("event_type")
+        if event_type == "session_complete":
             flush_pending()
             try:
                 save_session_completion(collection, raw_payload)
             except PyMongoError as db_err:
                 logger.error(f"Gagal menyimpan status cache sesi: {db_err}")
+            continue
+
+        if event_type == "lap_time":
+            cleaned_lap = clean_lap_time_data(raw_payload)
+            if cleaned_lap is None:
+                logger.warning("Pesan lap_time dilewati karena tidak valid.")
+                continue
+            pending_lap_docs.append(cleaned_lap)
             continue
 
         cleaned_doc = clean_telemetry_data(raw_payload)

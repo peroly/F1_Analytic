@@ -127,6 +127,7 @@ Consumer akan:
 - Membaca pesan dari Kafka topic `f1-telemetry-live`
 - Membersihkan dan memvalidasi data (via `cleaner.py`)
 - Menyimpan data ke MongoDB collection `telemetry_live` (Time-Series)
+- Menyimpan ringkasan waktu lap dan sektor ke collection `lap_times` (Time-Series)
 
 ### 7. Jalankan FastAPI Backend
 
@@ -183,7 +184,8 @@ Terminal 5: cd frontend && npm run dev                      ← Dashboard (port 
 3. **Pilih 2 Pembalap** — Untuk perbandingan head-to-head (maks. 2 pembalap).
 4. **Klik "Apply Filter"** — Dashboard akan memicu streaming data baru dan menampilkan grafik.
 5. **Pilih Lap** — Gunakan dropdown Lap untuk membandingkan lap tertentu.
-6. **Pause / Resume** — Gunakan tombol pause untuk membekukan grafik saat presentasi.
+6. **Fastest Lap Compare** — Gunakan tombol ini untuk menyelaraskan lap tercepat masing-masing pembalap, terutama untuk sesi Qualifying/Sprint Qualifying.
+7. **Pause / Resume** — Gunakan tombol pause untuk membekukan grafik saat presentasi.
 
 ### Fitur Dashboard
 
@@ -194,6 +196,8 @@ Terminal 5: cd frontend && npm run dev                      ← Dashboard (port 
 | **Brake Zone vs Distance** | Visualisasi zona pengereman (step chart) |
 | **Gear vs Distance** | Pola perpindahan gigi |
 | **RPM vs Distance** | Putaran mesin sepanjang lintasan |
+| **Fastest Lap Compare** | Membandingkan lap tercepat per pembalap dengan garis start waktu yang sama |
+| **Lap Analytics** | Tren pace, degradasi ban, sektor terbaik, theoretical best lap, dan gap |
 | **Pause / Resume** | Hentikan/lanjutkan polling data real-time |
 | **Dark Mode** | Tema gelap dengan warna tim F1 resmi |
 
@@ -213,6 +217,9 @@ Terminal 5: cd frontend && npm run dev                      ← Dashboard (port 
 | Method | Endpoint | Deskripsi |
 |--------|----------|-----------|
 | `GET` | `/api/v1/telemetry/latest` | Ambil data telemetri terbaru (dengan filter opsional) |
+| `GET` | `/api/v1/laps/pace` | Tren waktu lap dan degradasi ban per stint |
+| `GET` | `/api/v1/laps/sectors` | Best sector dan theoretical best lap per pembalap |
+| `GET` | `/api/v1/laps/fastest` | Lap tercepat keseluruhan dan per pembalap |
 | `GET` | `/api/v1/f1/schedule` | Daftar Grand Prix berdasarkan tahun |
 | `GET` | `/api/v1/f1/drivers` | Daftar pembalap pada GP & sesi tertentu |
 | `POST` | `/api/v1/stream/control` | Kirim filter streaming ke producer via Kafka |
@@ -228,6 +235,9 @@ curl "http://localhost:8000/api/v1/telemetry/latest?year=2024&grand_prix=Monza&s
 
 # Lihat jadwal GP tahun 2024
 curl "http://localhost:8000/api/v1/f1/schedule?year=2024"
+
+# Lihat lap tercepat VER dan LEC
+curl "http://localhost:8000/api/v1/laps/fastest?year=2024&grand_prix=Monza&session=R&drivers=VER,LEC"
 ```
 
 ---
@@ -256,7 +266,8 @@ F1_Analytic/
 │   ├── schemas.py             # Pydantic schemas
 │   └── routers/
 │       ├── telementry.py      # Endpoint telemetri
-│       └── stream_control.py  # Endpoint kontrol streaming & filter
+│       ├── stream_control.py  # Endpoint kontrol streaming & filter
+│       └── lap_times.py       # Endpoint pace, sektor, dan fastest lap
 ├── streaming/
 │   ├── producer.py            # Kafka producer (FastF1 → Kafka)
 │   ├── consumer_etl.py        # Kafka consumer + ETL (Kafka → MongoDB)
@@ -278,7 +289,8 @@ F1_Analytic/
 │       └── components/
 │           ├── Dashboard.jsx     # Layout utama & state management
 │           ├── FilterPanel.jsx   # Cascading filter (Year → GP → Driver)
-│           └── TelemetryChart.jsx # Grafik Recharts (speed, throttle, brake, gear, rpm)
+│           ├── TelemetryChart.jsx # Grafik Recharts (speed, throttle, brake, gear, rpm)
+│           └── LapAnalytics.jsx   # Fastest lap, pace, degradasi, dan analisis sektor
 ├── database/
 │   └── mongo-init.js          # Script inisialisasi MongoDB (user, collection, index)
 ├── docker-compose.yml         # Konfigurasi Docker (Zookeeper, Kafka, MongoDB)

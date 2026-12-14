@@ -21,6 +21,7 @@ export default function FilterPanel({
   isManualLap,
   onLapChange,
   onFollowLiveLap,
+  isFastestCompare,
   isPaused,
   onTogglePause,
   isStreaming,
@@ -232,7 +233,22 @@ export default function FilterPanel({
       <div className="filter-group">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <label style={{ margin: 0 }}>Lap</label>
-          {isStreaming && isManualLap && availableLaps?.length > 0 && (
+          {isFastestCompare ? (
+            <button
+              type="button"
+              onClick={onFollowLiveLap}
+              style={{
+                background: "transparent",
+                border: "none",
+                color: "var(--accent, #38bdf8)",
+                fontSize: 12,
+                cursor: "pointer",
+                textDecoration: "underline",
+              }}
+            >
+              Keluar Compare
+            </button>
+          ) : isStreaming && isManualLap && availableLaps?.length > 0 ? (
             <button
               type="button"
               onClick={onFollowLiveLap}
@@ -247,16 +263,18 @@ export default function FilterPanel({
             >
               Ikuti Live
             </button>
-          )}
+          ) : null}
         </div>
         <select
-          value={selectedLap ?? ""}
+          value={isFastestCompare ? "" : selectedLap ?? ""}
           onChange={(e) =>
             onLapChange(e.target.value ? Number(e.target.value) : null)
           }
-          disabled={!availableLaps?.length}
+          disabled={!availableLaps?.length || isFastestCompare}
         >
-          <option value="">Semua Lap</option>
+          <option value="">
+            {isFastestCompare ? "Fastest Lap per Pembalap" : "Semua Lap"}
+          </option>
           {(availableLaps || []).map((l) => (
             <option key={l} value={l}>
               Lap {l}

@@ -21,6 +21,7 @@ import {
 } from "../utils/trackMapProcessor";
 import TelemetrySummary from "./TelemetrySummary";
 import TrackMap from "./TrackMap";
+import LapAnalytics from "./LapAnalytics";
 
 const POLL_INTERVAL = 250; // 0.25 detik agar batch masuk lebih kecil dan teratur
 
@@ -35,7 +36,9 @@ export default function Dashboard() {
   const [selectedDrivers, setSelectedDrivers] = useState([]);
   const [availableLaps, setAvailableLaps] = useState([]);
   const [selectedLap, setSelectedLap] = useState(null);
+  const [lapSelection, setLapSelection] = useState(null);
   const [isManualLap, setIsManualLap] = useState(false);
+  const [isFastestCompare, setIsFastestCompare] = useState(false);
   const [driverTeams, setDriverTeams] = useState({});
   const [chartTime, setChartTime] = useState(null);
 
@@ -144,33 +147,33 @@ export default function Dashboard() {
     setAvailableLaps(laps);
     setDriverTeams(extractDriverTeams(rawData));
 
-    if (!isManualLap && laps.length > 0) {
-      setSelectedLap((prevLap) => {
-        if (prevLap == null || !laps.includes(prevLap)) {
-          return laps[laps.length - 1];
-        }
-        return prevLap;
-      });
+    if (!isManualLap && !isFastestCompare && laps.length > 0) {
+      const nextLap =
+        selectedLap == null || !laps.includes(selectedLap)
+          ? laps[laps.length - 1]
+          : selectedLap;
+      if (nextLap !== selectedLap) setSelectedLap(nextLap);
+      setLapSelection(nextLap);
     }
-  }, [rawData, isManualLap]);
+  }, [rawData, isManualLap, isFastestCompare, selectedLap]);
 
   // ── Layout sirkuit, trace posisi, & pemotongan data grafik selaras dengan playhead ──
   const layout = useMemo(
-    () => buildCircuitLayout(rawData, selectedLap),
-    [rawData, selectedLap]
+    () => buildCircuitLayout(rawData, lapSelection),
+    [rawData, lapSelection]
   );
 
   const tracesData = useMemo(
-    () => buildDriverTraces(rawData, selectedDrivers, selectedLap),
-    [rawData, selectedDrivers, selectedLap]
+    () => buildDriverTraces(rawData, selectedDrivers, lapSelection),
+    [rawData, selectedDrivers, lapSelection]
   );
 
   const fullChartData = useMemo(() => {
     if (rawData.length === 0 || selectedDrivers.length === 0) {
       return [];
     }
-    return mergeByDistance(rawData, selectedDrivers, selectedLap);
-  }, [rawData, selectedDrivers, selectedLap]);
+    return mergeByDistance(rawData, selectedDrivers, lapSelection);
+  }, [rawData, selectedDrivers, lapSelection]);
 
   const maxTrackDistance = useMemo(() => {
     const rawMax = rawData.reduce(
@@ -190,7 +193,7 @@ export default function Dashboard() {
       return fullChartData;
     }
 
-    if (selectedLap != null) {
+    if (lapSelection != null) {
       return sliceChartBinsForTime(
         fullChartData,
         selectedDrivers,
@@ -203,13 +206,13 @@ export default function Dashboard() {
     const sliced = sliceTelemetryForTime(
       rawData,
       selectedDrivers,
-      null,
+      lapSelection,
       tracesData.traces,
       tracesData.baseTimes,
       chartTime
     );
     return mergeByDistance(sliced, selectedDrivers, null);
-  }, [fullChartData, rawData, selectedDrivers, selectedLap, chartTime, tracesData]);
+  }, [fullChartData, rawData, selectedDrivers, lapSelection, chartTime, tracesData]);
 
   // ── Polling interval ──
   useEffect(() => {
@@ -239,7 +242,9 @@ export default function Dashboard() {
     setActiveFilter(filter);
     setSelectedDrivers(filter.drivers);
     setSelectedLap(null);
+    setLapSelection(null);
     setIsManualLap(false);
+    setIsFastestCompare(false);
     setRawData([]);
     setAvailableLaps([]);
     setDriverTeams({});
@@ -268,14 +273,17 @@ export default function Dashboard() {
   const handleTogglePause = () => setIsPaused((p) => !p);
 
   const handleLapChange = (lap) => {
+    setIsFastestCompare(false);
     setIsManualLap(true);
     if (lap !== selectedLap) {
       setChartTime(null);
       setSelectedLap(lap);
     }
+    setLapSelection(lap);
   };
 
   const handleFollowLiveLap = () => {
+    setIsFastestCompare(false);
     setIsManualLap(false);
     if (availableLaps.length > 0) {
       const latestLap = availableLaps[availableLaps.length - 1];
@@ -283,8 +291,43 @@ export default function Dashboard() {
         setChartTime(null);
         setSelectedLap(latestLap);
       }
+      setLapSelection(latestLap);
     }
   };
+
+  const handleJumpToLap = useCallback((lap) => {
+    if (lap == null) return;
+    setIsFastestCompare(false);
+    setIsManualLap(true);
+    setChartTime(null);
+    setSelectedLap(lap);
+    setLapSelection(lap);
+  }, []);
+
+  const handleToggleFastestCompare = useCallback(
+    (lapMap) => {
+      if (!lapMap || Object.keys(lapMap).length < 2) return;
+
+      setIsFastestCompare((currentlyComparing) => {
+        const nextComparing = !currentlyComparing;
+        setChartTime(null);
+        setIsManualLap(nextComparing);
+
+        if (nextComparing) {
+          setSelectedLap(null);
+          setLapSelection(lapMap);
+        } else {
+          const latestLap = availableLaps[availableLaps.length - 1] ?? null;
+          setSelectedLap(latestLap);
+          setLapSelection(latestLap);
+          setIsManualLap(false);
+        }
+
+        return nextComparing;
+      });
+    },
+    [availableLaps]
+  );
 
   const handleTimeSync = useCallback((nextTime) => {
     setChartTime(nextTime);
@@ -300,12 +343,21 @@ export default function Dashboard() {
       }
       return availableLaps[availableLaps.length - 1];
     });
+    setLapSelection((prevLap) => {
+      if (prevLap == null) return availableLaps[availableLaps.length - 1];
+      const idx = availableLaps.indexOf(prevLap);
+      if (idx >= 0 && idx + 1 < availableLaps.length) {
+        return availableLaps[idx + 1];
+      }
+      return availableLaps[availableLaps.length - 1];
+    });
   }, [isManualLap, availableLaps]);
 
   const latestAvailableLap =
     availableLaps.length > 0 ? availableLaps[availableLaps.length - 1] : null;
   const hasMoreLaps =
     !isManualLap &&
+    !isFastestCompare &&
     selectedLap != null &&
     latestAvailableLap != null &&
     selectedLap < latestAvailableLap;
@@ -335,6 +387,7 @@ export default function Dashboard() {
               {activeFilter?.maxLaps ? ` / ${activeFilter.maxLaps}` : ""}
             </span>
           )}
+          {isFastestCompare && <span>Fastest Lap Compare</span>}
           {lastUpdate && (
             <span>
               Update: {lastUpdate.toLocaleTimeString("id-ID")}
@@ -352,6 +405,7 @@ export default function Dashboard() {
         isManualLap={isManualLap}
         onLapChange={handleLapChange}
         onFollowLiveLap={handleFollowLiveLap}
+        isFastestCompare={isFastestCompare}
         isPaused={isPaused}
         onTogglePause={handleTogglePause}
         isStreaming={isStreaming}
@@ -360,6 +414,20 @@ export default function Dashboard() {
 
       {/* ── Main Chart Area ── */}
       <main className="main-content">
+        {activeFilter && (
+          <LapAnalytics
+            year={activeFilter.year}
+            grandPrix={activeFilter.grandPrix}
+            session={activeFilter.session}
+            drivers={selectedDrivers}
+            driverTeams={driverTeams}
+            refreshTrigger={dataCount}
+            rawData={rawData}
+            isFastestCompare={isFastestCompare}
+            onJumpToLap={handleJumpToLap}
+            onToggleFastestCompare={handleToggleFastestCompare}
+          />
+        )}
         {fullChartData.length > 0 ? (
           <>
             <TelemetrySummary
@@ -377,7 +445,7 @@ export default function Dashboard() {
               tracesData={tracesData}
               driverCodes={selectedDrivers}
               driverTeams={driverTeams}
-              selectedLap={selectedLap}
+              selectedLap={lapSelection}
               year={activeFilter?.year}
               grandPrix={activeFilter?.grandPrix}
               session={activeFilter?.session}
