@@ -422,7 +422,6 @@ export default function Dashboard() {
             drivers={selectedDrivers}
             driverTeams={driverTeams}
             refreshTrigger={dataCount}
-            rawData={rawData}
             isFastestCompare={isFastestCompare}
             onJumpToLap={handleJumpToLap}
             onToggleFastestCompare={handleToggleFastestCompare}
@@ -485,24 +484,19 @@ export default function Dashboard() {
               maxDistance={maxTrackDistance}
             />
           </>
+        ) : isLoading || (activeFilter && isStreaming) ? (
+          <div className="telemetry-loading-state" role="status" aria-live="polite">
+            <div className="telemetry-loader" aria-hidden="true" />
+            <span>Loading...</span>
+          </div>
         ) : (
           <div className="empty-state">
-            <h3>
-              {isStreaming
-                ? "Memuat Telemetri Sesi"
-                : "Belum Ada Data Telemetri"}
-            </h3>
+            <h3>Belum Ada Data Telemetri</h3>
             <p>
-              {isStreaming
-                ? "Pengambilan pertama dapat memerlukan beberapa menit. Pastikan producer dan consumer ETL berjalan."
-                : (
-                    <>
-                      Pilih <strong>Tahun</strong>, <strong>Grand Prix</strong>,{" "}
-                      <strong>Sesi</strong>, dan <strong>Pembalap</strong> di panel
-                      filter sebelah kiri, lalu klik{" "}
-                      <strong>Apply Filter</strong> untuk memulai streaming data.
-                    </>
-                  )}
+              Pilih <strong>Tahun</strong>, <strong>Grand Prix</strong>,{" "}
+              <strong>Sesi</strong>, dan <strong>Pembalap</strong> di panel
+              filter sebelah kiri, lalu klik <strong>Apply Filter</strong> untuk
+              memulai streaming data.
             </p>
             <p style={{ fontSize: 12, color: "var(--text-muted)" }}>
               Pastikan Docker (Kafka & MongoDB) dan Backend sudah berjalan.

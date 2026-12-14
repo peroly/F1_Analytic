@@ -49,7 +49,7 @@ class StreamFilterRequest(BaseModel):
     filtered_year: int = Field(..., ge=2018, le=2030)
     grand_prix: str = Field(..., min_length=2)
     session: Literal["FP1", "FP2", "FP3", "Q", "SQ", "S", "R"]
-    drivers: list[str] = Field(..., min_length=1, max_length=20)
+    drivers: list[str] = Field(..., min_length=1, max_length=25)
     max_laps: int = Field(default=5, ge=1, le=78)
 
 

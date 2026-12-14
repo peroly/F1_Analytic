@@ -13,6 +13,7 @@ const SESSIONS = [
 ];
 
 const YEARS = Array.from({ length: 9 }, (_, i) => 2018 + i); // 2018-2026
+const MAX_SELECTED_DRIVERS = 25;
 
 export default function FilterPanel({
   onApply,
@@ -83,7 +84,9 @@ export default function FilterPanel({
     setSelectedDrivers((prev) =>
       prev.includes(code)
         ? prev.filter((c) => c !== code)
-        : [...prev, code]
+        : prev.length < MAX_SELECTED_DRIVERS
+          ? [...prev, code]
+          : prev
     );
   };
 
@@ -214,7 +217,7 @@ export default function FilterPanel({
               })}
             </div>
             <div className="max-drivers-hint">
-              Pilih 1 atau lebih pembalap untuk dibandingkan ·{" "}
+              Pilih 1–{MAX_SELECTED_DRIVERS} pembalap untuk dianalisis ·{" "}
               {selectedDrivers.length} dipilih
             </div>
           </>

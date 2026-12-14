@@ -195,12 +195,22 @@ def get_sector_analysis(
     overall_s3: Optional[float] = None
 
     for driver_code, drv_laps in sorted(by_driver.items()):
-        s1_vals = [l["sector_1_sec"] for l in drv_laps if l["sector_1_sec"] and l["sector_1_sec"] > 0]
-        s2_vals = [l["sector_2_sec"] for l in drv_laps if l["sector_2_sec"] and l["sector_2_sec"] > 0]
-        s3_vals = [l["sector_3_sec"] for l in drv_laps if l["sector_3_sec"] and l["sector_3_sec"] > 0]
-        valid_laps = [l for l in drv_laps if l["lap_time_sec"] and l["lap_time_sec"] > 0 and not l["is_pit_in"] and not l["is_pit_out"]]
-        if not valid_laps:
-            valid_laps = [l for l in drv_laps if l["lap_time_sec"] and l["lap_time_sec"] > 0]
+        valid_laps = [l for l in drv_laps if l["is_valid_pace"]]
+        s1_vals = [
+            l["sector_1_sec"]
+            for l in valid_laps
+            if l["sector_1_sec"] and l["sector_1_sec"] > 0
+        ]
+        s2_vals = [
+            l["sector_2_sec"]
+            for l in valid_laps
+            if l["sector_2_sec"] and l["sector_2_sec"] > 0
+        ]
+        s3_vals = [
+            l["sector_3_sec"]
+            for l in valid_laps
+            if l["sector_3_sec"] and l["sector_3_sec"] > 0
+        ]
 
         best_s1 = round(min(s1_vals), 3) if s1_vals else None
         best_s2 = round(min(s2_vals), 3) if s2_vals else None
@@ -267,20 +277,9 @@ def get_fastest_laps(
 ):
     """Mengembalikan lap tercepat keseluruhan dan lap tercepat per pembalap."""
     laps = _fetch_deduped_laps(year, grand_prix, session, drivers)
-    valid_laps = [
-        lap
-        for lap in laps
-        if lap["lap_time_sec"] is not None
-        and lap["lap_time_sec"] > 0
-        and not lap["is_pit_in"]
-        and not lap["is_pit_out"]
-    ]
-    if not valid_laps:
-        valid_laps = [
-            lap
-            for lap in laps
-            if lap["lap_time_sec"] is not None and lap["lap_time_sec"] > 0
-        ]
+    # Jangan fallback ke rentang timestamp telemetry atau lap yang tidak
+    # akurat: fastest lap harus berasal dari LapTime resmi FastF1.
+    valid_laps = [lap for lap in laps if lap["is_valid_pace"]]
 
     fastest_by_driver: dict[str, dict] = {}
     overall_fastest: Optional[dict] = None
