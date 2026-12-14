@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import FilterPanel from "./FilterPanel";
 import {
   SpeedChart,
@@ -13,10 +13,16 @@ import {
   extractAvailableLaps,
   extractDriverTeams,
 } from "../utils/dataProcessor";
+import {
+  buildCircuitLayout,
+  buildDriverTraces,
+  sliceChartBinsForTime,
+  sliceTelemetryForTime,
+} from "../utils/trackMapProcessor";
 import TelemetrySummary from "./TelemetrySummary";
 import TrackMap from "./TrackMap";
 
-const POLL_INTERVAL = 500; // 0.5 detik untuk update live yang responsif
+const POLL_INTERVAL = 250; // 0.25 detik agar batch masuk lebih kecil dan teratur
 
 function makePointKey(point) {
   return `${point.metadata?.driver_code ?? ""}|${point.lap_number ?? ""}|${point.session_time_sec ?? ""}|${point.distance ?? ""}`;
@@ -25,13 +31,13 @@ function makePointKey(point) {
 export default function Dashboard() {
   // ── State ──
   const [rawData, setRawData] = useState([]);
-  const [chartData, setChartData] = useState([]);
   const [activeFilter, setActiveFilter] = useState(null);
   const [selectedDrivers, setSelectedDrivers] = useState([]);
   const [availableLaps, setAvailableLaps] = useState([]);
   const [selectedLap, setSelectedLap] = useState(null);
   const [isManualLap, setIsManualLap] = useState(false);
   const [driverTeams, setDriverTeams] = useState({});
+  const [chartTime, setChartTime] = useState(null);
 
   const [isPaused, setIsPaused] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
@@ -139,19 +145,71 @@ export default function Dashboard() {
     setDriverTeams(extractDriverTeams(rawData));
 
     if (!isManualLap && laps.length > 0) {
-      setSelectedLap(laps[laps.length - 1]);
+      setSelectedLap((prevLap) => {
+        if (prevLap == null || !laps.includes(prevLap)) {
+          return laps[laps.length - 1];
+        }
+        return prevLap;
+      });
     }
   }, [rawData, isManualLap]);
 
-  // ── Re-process chart data saat rawData / selectedLap berubah ──
-  useEffect(() => {
+  // ── Layout sirkuit, trace posisi, & pemotongan data grafik selaras dengan playhead ──
+  const layout = useMemo(
+    () => buildCircuitLayout(rawData, selectedLap),
+    [rawData, selectedLap]
+  );
+
+  const tracesData = useMemo(
+    () => buildDriverTraces(rawData, selectedDrivers, selectedLap),
+    [rawData, selectedDrivers, selectedLap]
+  );
+
+  const fullChartData = useMemo(() => {
     if (rawData.length === 0 || selectedDrivers.length === 0) {
-      setChartData([]);
-      return;
+      return [];
     }
-    const merged = mergeByDistance(rawData, selectedDrivers, selectedLap);
-    setChartData(merged);
+    return mergeByDistance(rawData, selectedDrivers, selectedLap);
   }, [rawData, selectedDrivers, selectedLap]);
+
+  const maxTrackDistance = useMemo(() => {
+    const rawMax = rawData.reduce(
+      (mx, pt) => Math.max(mx, pt.distance ?? 0),
+      0
+    );
+    const refMax = Math.max(rawMax, layout?.trackLength ?? 0);
+    if (layout?.isClosedLoop && refMax > 0) {
+      return Math.ceil(refMax / 50) * 50;
+    }
+    return Math.max(2000, Math.ceil(refMax / 1000) * 1000);
+  }, [rawData, layout]);
+
+  const chartData = useMemo(() => {
+    if (fullChartData.length === 0) return [];
+    if (chartTime == null || tracesData.totalDuration <= 0) {
+      return fullChartData;
+    }
+
+    if (selectedLap != null) {
+      return sliceChartBinsForTime(
+        fullChartData,
+        selectedDrivers,
+        tracesData.traces,
+        chartTime,
+        true
+      );
+    }
+
+    const sliced = sliceTelemetryForTime(
+      rawData,
+      selectedDrivers,
+      null,
+      tracesData.traces,
+      tracesData.baseTimes,
+      chartTime
+    );
+    return mergeByDistance(sliced, selectedDrivers, null);
+  }, [fullChartData, rawData, selectedDrivers, selectedLap, chartTime, tracesData]);
 
   // ── Polling interval ──
   useEffect(() => {
@@ -183,9 +241,9 @@ export default function Dashboard() {
     setSelectedLap(null);
     setIsManualLap(false);
     setRawData([]);
-    setChartData([]);
     setAvailableLaps([]);
     setDriverTeams({});
+    setChartTime(null);
     setDataCount(0);
     setLastUpdate(null);
     setIsStreaming(false);
@@ -211,15 +269,46 @@ export default function Dashboard() {
 
   const handleLapChange = (lap) => {
     setIsManualLap(true);
-    setSelectedLap(lap);
+    if (lap !== selectedLap) {
+      setChartTime(null);
+      setSelectedLap(lap);
+    }
   };
 
   const handleFollowLiveLap = () => {
     setIsManualLap(false);
     if (availableLaps.length > 0) {
-      setSelectedLap(availableLaps[availableLaps.length - 1]);
+      const latestLap = availableLaps[availableLaps.length - 1];
+      if (latestLap !== selectedLap) {
+        setChartTime(null);
+        setSelectedLap(latestLap);
+      }
     }
   };
+
+  const handleTimeSync = useCallback((nextTime) => {
+    setChartTime(nextTime);
+  }, []);
+
+  const handleLiveLapFinished = useCallback(() => {
+    if (isManualLap || availableLaps.length === 0) return;
+    setSelectedLap((prevLap) => {
+      if (prevLap == null) return availableLaps[availableLaps.length - 1];
+      const idx = availableLaps.indexOf(prevLap);
+      if (idx >= 0 && idx + 1 < availableLaps.length) {
+        return availableLaps[idx + 1];
+      }
+      return availableLaps[availableLaps.length - 1];
+    });
+  }, [isManualLap, availableLaps]);
+
+  const latestAvailableLap =
+    availableLaps.length > 0 ? availableLaps[availableLaps.length - 1] : null;
+  const hasMoreLaps =
+    !isManualLap &&
+    selectedLap != null &&
+    latestAvailableLap != null &&
+    selectedLap < latestAvailableLap;
 
   // ── Status indicator ──
   const statusClass = !isStreaming ? "idle" : isPaused ? "paused" : "live";
@@ -271,7 +360,7 @@ export default function Dashboard() {
 
       {/* ── Main Chart Area ── */}
       <main className="main-content">
-        {chartData.length > 0 ? (
+        {fullChartData.length > 0 ? (
           <>
             <TelemetrySummary
               year={activeFilter?.year}
@@ -284,6 +373,8 @@ export default function Dashboard() {
             />
             <TrackMap
               rawData={rawData}
+              layout={layout}
+              tracesData={tracesData}
               driverCodes={selectedDrivers}
               driverTeams={driverTeams}
               selectedLap={selectedLap}
@@ -291,31 +382,39 @@ export default function Dashboard() {
               grandPrix={activeFilter?.grandPrix}
               session={activeFilter?.session}
               isStreaming={isStreaming && !isPaused}
+              hasMoreLaps={hasMoreLaps}
+              onTimeSync={handleTimeSync}
+              onLiveLapFinished={handleLiveLapFinished}
             />
             <SpeedChart
               data={chartData}
               driverCodes={selectedDrivers}
               driverTeams={driverTeams}
+              maxDistance={maxTrackDistance}
             />
             <ThrottleChart
               data={chartData}
               driverCodes={selectedDrivers}
               driverTeams={driverTeams}
+              maxDistance={maxTrackDistance}
             />
             <BrakeChart
               data={chartData}
               driverCodes={selectedDrivers}
               driverTeams={driverTeams}
+              maxDistance={maxTrackDistance}
             />
             <GearChart
               data={chartData}
               driverCodes={selectedDrivers}
               driverTeams={driverTeams}
+              maxDistance={maxTrackDistance}
             />
             <RPMChart
               data={chartData}
               driverCodes={selectedDrivers}
               driverTeams={driverTeams}
+              maxDistance={maxTrackDistance}
             />
           </>
         ) : (

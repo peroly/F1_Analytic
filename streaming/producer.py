@@ -37,9 +37,9 @@ KAFKA_TOPIC = os.getenv("KAFKA_TOPIC", "f1-telemetry-live")
 KAFKA_CONTROL_TOPIC = os.getenv("KAFKA_CONTROL_TOPIC", "f1-stream-control")
 KAFKA_CONTROL_GROUP_ID = os.getenv("KAFKA_CONTROL_GROUP_ID", "f1-stream-control-group")
 
-# Jeda antar tick sinkronisasi (detik). Gunakan 0.02 - 0.05 saat demo live di dashboard,
-# atau 0 saat ingin memuat data ke MongoDB secepat mungkin.
-STREAM_DELAY = float(os.getenv("STREAM_DELAY", "0.03"))
+# Jeda antar tick sinkronisasi (detik). Gunakan ~0.15 - 0.20 untuk ~4x real-time yang mulus
+# di dashboard, atau 0 saat ingin memuat data ke MongoDB secepat mungkin.
+STREAM_DELAY = float(os.getenv("STREAM_DELAY", "0.18"))
 TICK_WINDOW_SEC = 0.75
 
 CACHE_DIR = Path(__file__).resolve().parents[1] / "cache"

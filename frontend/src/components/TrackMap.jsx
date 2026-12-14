@@ -4,7 +4,6 @@ import {
   SVG_HEIGHT,
   SVG_WIDTH,
   buildCircuitLayout,
-  buildDriverTraces,
   interpolateDriverAtTime,
 } from "../utils/trackMapProcessor";
 
@@ -17,6 +16,9 @@ const COMPOUND_COLORS = {
 };
 
 const SPEED_OPTIONS = [1, 2, 4, 8];
+const CHART_SYNC_INTERVAL_MS = 60;
+const LIVE_BUFFER_RESERVE_SEC = 1.0;
+const STREAM_IDLE_DRAIN_MS = 1500;
 
 function formatDuration(seconds) {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00.0";
@@ -40,6 +42,8 @@ function getDriverMarkerStyles(driverCodes, driverTeams) {
 
 export default function TrackMap({
   rawData,
+  layout: externalLayout,
+  tracesData,
   driverCodes,
   driverTeams,
   selectedLap,
@@ -47,108 +51,210 @@ export default function TrackMap({
   grandPrix,
   session,
   isStreaming,
+  hasMoreLaps,
+  onTimeSync,
+  onLiveLapFinished,
 }) {
   const [viewMode, setViewMode] = useState("live"); // "live" | "replay"
   const [isPlaying, setIsPlaying] = useState(false);
-  const [replayTime, setReplayTime] = useState(0);
-  const [playbackSpeed, setPlaybackSpeed] = useState(2);
+  const [cursorTime, setCursorTime] = useState(0);
+  const [playbackSpeed, setPlaybackSpeed] = useState(4);
   const [hoveredDriver, setHoveredDriver] = useState(null);
 
   const rafRef = useRef(null);
+  const bufferWaitTimerRef = useRef(null);
   const lastFrameRef = useRef(null);
+  const cursorTimeRef = useRef(0);
+  const lastSyncWallRef = useRef(0);
+  const lastSyncedValRef = useRef(null);
+  const lastDurationGrowWallRef = useRef(0);
+  const prevTotalDurationRef = useRef(0);
+  const onTimeSyncRef = useRef(onTimeSync);
+  const onLiveLapFinishedRef = useRef(onLiveLapFinished);
 
-  // Reset playback state saat filter sesi atau lap berubah
+  onTimeSyncRef.current = onTimeSync;
+  onLiveLapFinishedRef.current = onLiveLapFinished;
+
+  const traces = tracesData?.traces || {};
+  const totalDuration = tracesData?.totalDuration || 0;
+
+  useEffect(() => {
+    if (totalDuration > prevTotalDurationRef.current + 0.01) {
+      lastDurationGrowWallRef.current = performance.now();
+    }
+    prevTotalDurationRef.current = totalDuration;
+  }, [totalDuration]);
+
+  const updateCursor = (nextTime, forceSync = false) => {
+    const clamped = Math.max(0, Math.min(nextTime, totalDuration));
+    cursorTimeRef.current = clamped;
+    setCursorTime(clamped);
+
+    const now = performance.now();
+    const isAtEnd = totalDuration > 0 && clamped >= totalDuration - 0.02;
+    const movedEnough =
+      lastSyncedValRef.current == null ||
+      Math.abs(clamped - lastSyncedValRef.current) >= 0.05;
+
+    if (
+      forceSync ||
+      isAtEnd ||
+      (movedEnough && now - lastSyncWallRef.current >= CHART_SYNC_INTERVAL_MS)
+    ) {
+      lastSyncWallRef.current = now;
+      lastSyncedValRef.current = clamped;
+      onTimeSyncRef.current?.(clamped);
+    }
+  };
+
+  // Reset cursor saat sesi atau lap berubah
   useEffect(() => {
     setIsPlaying(false);
-    setReplayTime(0);
     setViewMode("live");
+    lastSyncedValRef.current = null;
+    lastSyncWallRef.current = 0;
+    prevTotalDurationRef.current = totalDuration;
+    lastDurationGrowWallRef.current = performance.now();
+
+    // Saat stream aktif, mulai dari 0 agar lap diputar mulus;
+    // jika stream tidak aktif (inspeksi lap historis), tampilkan penuh langsung.
+    const initial = isStreaming ? 0 : totalDuration;
+    cursorTimeRef.current = initial;
+    setCursorTime(initial);
+    onTimeSyncRef.current?.(isStreaming ? initial : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [year, grandPrix, session, selectedLap]);
 
-  const layout = useMemo(
-    () => buildCircuitLayout(rawData, selectedLap),
-    [rawData, selectedLap]
+  const fallbackLayout = useMemo(
+    () => (externalLayout === undefined ? buildCircuitLayout(rawData, selectedLap) : null),
+    [externalLayout, rawData, selectedLap]
   );
-
-  const { traces, latestPoints, totalDuration } = useMemo(
-    () => buildDriverTraces(rawData, driverCodes, selectedLap),
-    [rawData, driverCodes, selectedLap]
-  );
+  const layout = externalLayout !== undefined ? externalLayout : fallbackLayout;
 
   const markerStyles = useMemo(
     () => getDriverMarkerStyles(driverCodes || [], driverTeams),
     [driverCodes, driverTeams]
   );
 
-  // Loop animasi Replay 60fps
+  // Loop animasi 60fps: pacing konstan dengan jitter buffer agar Live semulus Replay
   useEffect(() => {
-    if (!isPlaying || viewMode !== "replay" || totalDuration <= 0) {
+    const shouldAnimateLive = viewMode === "live" && isStreaming;
+    const shouldAnimateReplay = viewMode === "replay" && isPlaying && totalDuration > 0;
+
+    if (!shouldAnimateLive && !shouldAnimateReplay) {
       return;
     }
 
-    lastFrameRef.current = null;
-    const tick = (now) => {
-      if (lastFrameRef.current == null) {
-        lastFrameRef.current = now;
-      }
-      const deltaSec = (now - lastFrameRef.current) / 1000;
-      lastFrameRef.current = now;
-
-      let reachedEnd = false;
-      setReplayTime((prev) => {
-        const next = prev + deltaSec * playbackSpeed;
-        if (next >= totalDuration) {
-          reachedEnd = true;
-          return totalDuration;
-        }
-        return next;
-      });
-
-      if (reachedEnd) {
-        setIsPlaying(false);
-        return;
-      }
-      rafRef.current = requestAnimationFrame(tick);
-    };
-
-    rafRef.current = requestAnimationFrame(tick);
-    return () => {
+    const clearTimers = () => {
       if (rafRef.current != null) {
         cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
       }
+      if (bufferWaitTimerRef.current != null) {
+        clearTimeout(bufferWaitTimerRef.current);
+        bufferWaitTimerRef.current = null;
+      }
     };
-  }, [isPlaying, viewMode, playbackSpeed, totalDuration]);
 
-  // Hitung posisi proyeksi semua pembalap saat ini
+    const startLoop = () => {
+      lastFrameRef.current = null;
+
+      const tick = (now) => {
+        if (lastFrameRef.current == null) {
+          lastFrameRef.current = now;
+        }
+        const deltaSec = Math.min(0.1, (now - lastFrameRef.current) / 1000);
+        lastFrameRef.current = now;
+
+        const prev = cursorTimeRef.current;
+
+        if (viewMode === "live") {
+          const streamGrowing =
+            !hasMoreLaps &&
+            now - lastDurationGrowWallRef.current < STREAM_IDLE_DRAIN_MS;
+          const reserve = streamGrowing ? LIVE_BUFFER_RESERVE_SEC : 0;
+          const targetCeiling = Math.max(0, totalDuration - reserve);
+          const availableAhead = targetCeiling - prev;
+
+          if (availableAhead <= 0.005) {
+            if (hasMoreLaps && prev >= totalDuration - 0.05) {
+              onLiveLapFinishedRef.current?.();
+              return;
+            }
+            if (streamGrowing) {
+              // Tunggu sebentar sampai buffer terisi lagi atau stream selesai
+              bufferWaitTimerRef.current = setTimeout(() => {
+                bufferWaitTimerRef.current = null;
+                startLoop();
+              }, 150);
+              return;
+            }
+            if (totalDuration > 0 && lastSyncedValRef.current !== totalDuration) {
+              updateCursor(totalDuration, true);
+            }
+            return;
+          }
+
+          const lag = totalDuration - prev;
+          const rate = hasMoreLaps
+            ? Math.min(16, playbackSpeed + Math.max(0, lag - 3) * 0.75)
+            : playbackSpeed;
+
+          const next = Math.min(targetCeiling, prev + deltaSec * rate);
+          updateCursor(next, !streamGrowing && next >= totalDuration - 0.005);
+
+          if (hasMoreLaps && next >= totalDuration - 0.05) {
+            onLiveLapFinishedRef.current?.();
+            return;
+          }
+        } else {
+          // Replay mode: laju konstan sesuai pilihan user hingga totalDuration
+          if (totalDuration - prev <= 0.005) {
+            setIsPlaying(false);
+            updateCursor(totalDuration, true);
+            return;
+          }
+          const next = Math.min(totalDuration, prev + deltaSec * playbackSpeed);
+          updateCursor(next, next >= totalDuration - 0.005);
+          if (next >= totalDuration - 0.005) {
+            setIsPlaying(false);
+            return;
+          }
+        }
+
+        rafRef.current = requestAnimationFrame(tick);
+      };
+
+      rafRef.current = requestAnimationFrame(tick);
+    };
+
+    startLoop();
+    return clearTimers;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    viewMode,
+    isPlaying,
+    isStreaming,
+    totalDuration,
+    playbackSpeed,
+    hasMoreLaps,
+    year,
+    grandPrix,
+    session,
+    selectedLap,
+  ]);
+
+  // Hitung posisi proyeksi semua pembalap pada cursorTime saat ini
   const driverPositions = useMemo(() => {
     if (!layout || !driverCodes?.length) return [];
 
     const items = [];
     for (const drv of driverCodes) {
-      let state = null;
-      if (viewMode === "live") {
-        const pt = latestPoints[drv];
-        if (pt?.location) {
-          state = {
-            x: pt.location.x,
-            y: pt.location.y,
-            speed: pt.speed ?? 0,
-            gear: pt.gear ?? 0,
-            throttle: pt.throttle ?? 0,
-            brake: Boolean(pt.brake),
-            distance: pt.distance ?? 0,
-            lapNumber: pt.lap_number,
-            compound: pt.compound ?? "UNKNOWN",
-            finished: false,
-          };
-        }
-      } else {
-        state = interpolateDriverAtTime(
-          traces[drv],
-          replayTime,
-          selectedLap != null
-        );
-      }
+      const state = interpolateDriverAtTime(
+        traces[drv],
+        cursorTime,
+        selectedLap != null
+      );
 
       if (!state) continue;
       const projected = layout.project(state.x, state.y);
@@ -181,10 +287,8 @@ export default function TrackMap({
     driverCodes,
     driverTeams,
     markerStyles,
-    viewMode,
-    latestPoints,
     traces,
-    replayTime,
+    cursorTime,
     selectedLap,
   ]);
 
@@ -194,12 +298,14 @@ export default function TrackMap({
     if (totalDuration <= 0) return;
     if (viewMode === "live") {
       setViewMode("replay");
-      setReplayTime(0);
+      if (cursorTime >= totalDuration - 0.05) {
+        updateCursor(0, true);
+      }
       setIsPlaying(true);
       return;
     }
-    if (!isPlaying && replayTime >= totalDuration) {
-      setReplayTime(0);
+    if (!isPlaying && cursorTime >= totalDuration - 0.05) {
+      updateCursor(0, true);
     }
     setIsPlaying((prev) => !prev);
   };
@@ -208,16 +314,27 @@ export default function TrackMap({
     const val = Number(e.target.value);
     setIsPlaying(false);
     setViewMode("replay");
-    setReplayTime(val);
+    updateCursor(val, true);
   };
 
   const handleSwitchLive = () => {
     setIsPlaying(false);
     setViewMode("live");
+    if (!isStreaming) {
+      updateCursor(totalDuration, true);
+    } else {
+      updateCursor(cursorTimeRef.current, true);
+    }
   };
 
-  const currentSliderValue =
-    viewMode === "live" ? totalDuration : Math.min(replayTime, totalDuration);
+  const handleJumpEnd = () => {
+    setIsPlaying(false);
+    setViewMode("replay");
+    updateCursor(totalDuration, true);
+  };
+
+  const currentSliderValue = Math.min(cursorTime, totalDuration);
+  const isAtEnd = totalDuration > 0 && currentSliderValue >= totalDuration - 0.05;
 
   return (
     <div className="chart-card track-map-card">
@@ -238,14 +355,13 @@ export default function TrackMap({
             type="button"
             className={`track-btn ${viewMode === "live" ? "active-live" : ""}`}
             onClick={handleSwitchLive}
-            title="Tampilkan posisi terbaru dari data yang masuk"
+            title="Ikuti data masuk dengan buffer halus berkecepatan konstan"
           >
             <span
-              className={`track-live-dot ${
-                viewMode === "live" && isStreaming ? "pulsing" : ""
-              }`}
+              className={`track-live-dot ${viewMode === "live" && isStreaming ? "pulsing" : ""
+                }`}
             />
-            {isStreaming ? "Live" : "Terakhir"}
+            {isStreaming ? "Smooth Live" : "Terakhir"}
           </button>
 
           {totalDuration > 0 && (
@@ -258,11 +374,22 @@ export default function TrackMap({
                 {viewMode === "replay" && isPlaying ? "⏸ Pause" : "▶ Replay"}
               </button>
 
+              {!isAtEnd && (
+                <button
+                  type="button"
+                  className="track-btn"
+                  onClick={handleJumpEnd}
+                  title="Lompat ke akhir data yang sudah termuat"
+                >
+                  ⏭ Akhir
+                </button>
+              )}
+
               <select
                 className="track-speed-select"
                 value={playbackSpeed}
                 onChange={(e) => setPlaybackSpeed(Number(e.target.value))}
-                aria-label="Kecepatan Replay"
+                aria-label="Kecepatan Pemutaran"
               >
                 {SPEED_OPTIONS.map((spd) => (
                   <option key={spd} value={spd}>
@@ -387,9 +514,7 @@ export default function TrackMap({
                   />
 
                   {/* Titik dalam putih untuk rekan setim */}
-                  {isTeammateColor && (
-                    <circle r={2.5} fill="#0f1117" />
-                  )}
+                  {isTeammateColor && <circle r={2.5} fill="#0f1117" />}
 
                   {/* Label kode 3 huruf pembalap */}
                   <g transform={`translate(0, ${pos.labelOffsetY})`}>
@@ -425,9 +550,7 @@ export default function TrackMap({
           {totalDuration > 0 && (
             <div className="track-scrubber">
               <span className="track-time-label">
-                {viewMode === "live"
-                  ? "LIVE"
-                  : formatDuration(currentSliderValue)}
+                {formatDuration(currentSliderValue)}
               </span>
               <input
                 type="range"
@@ -501,6 +624,7 @@ export default function TrackMap({
                     <span>
                       <strong>{Math.round(pos.speed)}</strong> km/h
                     </span>
+                    <span>THR {Math.round(pos.throttle)}%</span>
                     <span>G{pos.gear}</span>
                     <span>{Math.round(pos.distance)}m</span>
                     {pos.brake && (

@@ -190,9 +190,12 @@ export function buildCircuitLayout(rawData, selectedLap = null) {
     labelY: p0.y + ny * 18,
   };
 
+  const trackLength = bestGroup.points[bestGroup.points.length - 1].distance ?? 0;
+
   return {
     pathD,
     isClosedLoop,
+    trackLength,
     referenceLap: bestGroup.lap,
     referenceDriver: bestGroup.driver,
     startFinishLine,
@@ -205,7 +208,7 @@ export function buildCircuitLayout(rawData, selectedLap = null) {
  */
 export function buildDriverTraces(rawData, driverCodes, selectedLap = null) {
   if (!rawData?.length || !driverCodes?.length) {
-    return { traces: {}, latestPoints: {}, totalDuration: 0 };
+    return { traces: {}, latestPoints: {}, baseTimes: {}, totalDuration: 0 };
   }
 
   const perDriverRaw = {};
@@ -248,6 +251,7 @@ export function buildDriverTraces(rawData, driverCodes, selectedLap = null) {
 
   const traces = {};
   const latestPoints = {};
+  const baseTimes = {};
   let totalDuration = 0;
 
   for (const drv of driverCodes) {
@@ -274,6 +278,8 @@ export function buildDriverTraces(rawData, driverCodes, selectedLap = null) {
         gear: pt.gear ?? 0,
         throttle: pt.throttle ?? 0,
         brake: Boolean(pt.brake),
+        rpm: pt.rpm ?? 0,
+        drs: pt.drs ?? 0,
         distance: pt.distance ?? 0,
         lapNumber: pt.lap_number,
         compound: pt.compound ?? "UNKNOWN",
@@ -281,13 +287,14 @@ export function buildDriverTraces(rawData, driverCodes, selectedLap = null) {
     });
 
     traces[drv] = trace;
+    baseTimes[drv] = baseTime;
     const drvMaxT = trace[trace.length - 1].t;
     if (drvMaxT > totalDuration) {
       totalDuration = drvMaxT;
     }
   }
 
-  return { traces, latestPoints, totalDuration };
+  return { traces, latestPoints, baseTimes, totalDuration };
 }
 
 /**
@@ -338,12 +345,157 @@ export function interpolateDriverAtTime(trace, replayTime, isSingleLap = true) {
     x: p0.x + (p1.x - p0.x) * alpha,
     y: p0.y + (p1.y - p0.y) * alpha,
     speed: p0.speed + (p1.speed - p0.speed) * alpha,
+    throttle: p0.throttle + (p1.throttle - p0.throttle) * alpha,
+    rpm: p0.rpm + (p1.rpm - p0.rpm) * alpha,
     distance: p0.distance + (p1.distance - p0.distance) * alpha,
     gear: nearest.gear,
-    throttle: nearest.throttle,
     brake: nearest.brake,
+    drs: nearest.drs,
     lapNumber: nearest.lapNumber,
     compound: nearest.compound,
     finished: false,
   };
+}
+
+/**
+ * Menyaring titik telemetri mentah hingga waktu `targetTime` (relatif terhadap baseTimes)
+ * dan menyisipkan titik interpolasi terdepan agar grafik Speed/Throttle/Brake/Gear/RPM
+ * ikut tergambar mulus selaras dengan pergerakan mobil di TrackMap.
+ */
+export function sliceTelemetryForTime(
+  rawData,
+  driverCodes,
+  selectedLap,
+  traces,
+  baseTimes,
+  targetTime
+) {
+  if (!rawData?.length || !driverCodes?.length || targetTime == null) {
+    return rawData;
+  }
+
+  const isSingleLap = selectedLap != null;
+  const driverSet = new Set(driverCodes);
+  const cutoffByDriver = {};
+  const interpByDriver = {};
+
+  for (const drv of driverCodes) {
+    const base = baseTimes?.[drv];
+    const trace = traces?.[drv];
+    if (base == null || !trace?.length) continue;
+
+    const interp = interpolateDriverAtTime(trace, targetTime, isSingleLap);
+    if (interp) {
+      interpByDriver[drv] = interp;
+      cutoffByDriver[drv] = base + targetTime;
+    }
+  }
+
+  if (Object.keys(interpByDriver).length === 0) {
+    return rawData;
+  }
+
+  const sliced = [];
+  for (const pt of rawData) {
+    const drv = pt.metadata?.driver_code;
+    if (!drv || !driverSet.has(drv)) continue;
+    if (isSingleLap && pt.lap_number !== selectedLap) continue;
+
+    const cutoff = cutoffByDriver[drv];
+    if (cutoff == null) continue;
+
+    const sec = pt.session_time_sec;
+    if (sec != null && sec > 0) {
+      if (sec <= cutoff) {
+        sliced.push(pt);
+      }
+    } else if ((pt.distance ?? 0) <= (interpByDriver[drv]?.distance ?? -1)) {
+      sliced.push(pt);
+    }
+  }
+
+  // Sisipkan titik interpolasi saat ini sebagai ujung terdepan grafik
+  for (const drv of driverCodes) {
+    const interp = interpByDriver[drv];
+    if (!interp) continue;
+    sliced.push({
+      metadata: { driver_code: drv },
+      lap_number: interp.lapNumber ?? selectedLap,
+      distance: interp.distance,
+      speed: interp.speed,
+      throttle: interp.throttle,
+      brake: interp.brake,
+      gear: interp.gear,
+      rpm: interp.rpm,
+      drs: interp.drs,
+    });
+  }
+
+  return sliced;
+}
+
+const TELEMETRY_BIN_FIELDS = ["speed", "throttle", "brake", "gear", "rpm", "drs"];
+
+/**
+ * Memotong hasil mergeByDistance (untuk satu lap) hingga jarak masing-masing pembalap
+ * pada `targetTime`, sehingga grafik tergambar mulus tanpa re-binning ulang seluruh rawData.
+ */
+export function sliceChartBinsForTime(
+  fullChartData,
+  driverCodes,
+  traces,
+  targetTime,
+  isSingleLap = true
+) {
+  if (!fullChartData?.length || !driverCodes?.length || targetTime == null) {
+    return fullChartData;
+  }
+
+  const maxDistByDriver = {};
+  let globalMaxDist = -1;
+
+  for (const drv of driverCodes) {
+    const interp = interpolateDriverAtTime(traces?.[drv], targetTime, isSingleLap);
+    if (interp) {
+      maxDistByDriver[drv] = interp.distance;
+      if (interp.distance > globalMaxDist) {
+        globalMaxDist = interp.distance;
+      }
+    }
+  }
+
+  if (globalMaxDist < 0) return fullChartData;
+
+  const result = [];
+  for (const row of fullChartData) {
+    if (row.distance > globalMaxDist) break;
+
+    let needsMask = false;
+    for (const drv of driverCodes) {
+      const drvDist = maxDistByDriver[drv];
+      if (drvDist == null || row.distance > drvDist) {
+        needsMask = true;
+        break;
+      }
+    }
+
+    if (!needsMask) {
+      result.push(row);
+    } else {
+      const masked = { distance: row.distance };
+      for (const drv of driverCodes) {
+        const drvDist = maxDistByDriver[drv];
+        if (drvDist == null || row.distance > drvDist) continue;
+        for (const field of TELEMETRY_BIN_FIELDS) {
+          const key = `${field}_${drv}`;
+          if (row[key] !== undefined) {
+            masked[key] = row[key];
+          }
+        }
+      }
+      result.push(masked);
+    }
+  }
+
+  return result.length > 0 ? result : fullChartData.slice(0, 1);
 }
