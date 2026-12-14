@@ -18,10 +18,14 @@ export default function FilterPanel({
   onApply,
   availableLaps,
   selectedLap,
+  isManualLap,
   onLapChange,
+  onFollowLiveLap,
+  isFastestCompare,
   isPaused,
   onTogglePause,
   isStreaming,
+  isLoading,
 }) {
   const [year, setYear] = useState("");
   const [events, setEvents] = useState([]);
@@ -76,13 +80,11 @@ export default function FilterPanel({
   }, [year, grandPrix, session]);
 
   const toggleDriver = (code) => {
-    setSelectedDrivers((prev) => {
-      if (prev.includes(code)) {
-        return prev.filter((d) => d !== code);
-      }
-      if (prev.length >= 2) return prev; // Max 2 untuk head-to-head
-      return [...prev, code];
-    });
+    setSelectedDrivers((prev) =>
+      prev.includes(code)
+        ? prev.filter((c) => c !== code)
+        : [...prev, code]
+    );
   };
 
   const handleApply = () => {
@@ -92,15 +94,16 @@ export default function FilterPanel({
       grandPrix,
       session,
       drivers: selectedDrivers,
-      maxLaps: maxLaps || 5,
+      maxLaps: Math.min(78, Math.max(1, Number(maxLaps) || 5)),
     });
   };
 
   const canApply = year && grandPrix && session;
+  const canStartStream = canApply && selectedDrivers.length > 0;
 
   return (
     <aside className="sidebar">
-      <h2>🔧 Filter Telemetri</h2>
+      <h2>Filter Telemetri</h2>
 
       {error && (
         <div
@@ -163,10 +166,28 @@ export default function FilterPanel({
 
       {/* Drivers */}
       <div className="filter-group">
-        <label>
-          Pembalap (Head-to-Head){" "}
-          {loadingDrivers && <span className="loading-spinner" />}
-        </label>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <label style={{ margin: 0 }}>
+            Pembalap (Multi-Driver){" "}
+            {loadingDrivers && <span className="loading-spinner" />}
+          </label>
+          {selectedDrivers.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setSelectedDrivers([])}
+              style={{
+                background: "transparent",
+                border: "none",
+                color: "var(--text-muted)",
+                fontSize: 12,
+                cursor: "pointer",
+                textDecoration: "underline",
+              }}
+            >
+              Reset
+            </button>
+          )}
+        </div>
         {drivers.length > 0 ? (
           <>
             <div className="driver-list">
@@ -193,8 +214,8 @@ export default function FilterPanel({
               })}
             </div>
             <div className="max-drivers-hint">
-              Pilih maks. 2 pembalap untuk perbandingan ·{" "}
-              {selectedDrivers.length}/2 dipilih
+              Pilih 1 atau lebih pembalap untuk dibandingkan ·{" "}
+              {selectedDrivers.length} dipilih
             </div>
           </>
         ) : (
@@ -207,18 +228,53 @@ export default function FilterPanel({
           </div>
         )}
       </div>
-
+      
       {/* Lap */}
       <div className="filter-group">
-        <label>Lap</label>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <label style={{ margin: 0 }}>Lap</label>
+          {isFastestCompare ? (
+            <button
+              type="button"
+              onClick={onFollowLiveLap}
+              style={{
+                background: "transparent",
+                border: "none",
+                color: "var(--accent, #38bdf8)",
+                fontSize: 12,
+                cursor: "pointer",
+                textDecoration: "underline",
+              }}
+            >
+              Keluar Compare
+            </button>
+          ) : isStreaming && isManualLap && availableLaps?.length > 0 ? (
+            <button
+              type="button"
+              onClick={onFollowLiveLap}
+              style={{
+                background: "transparent",
+                border: "none",
+                color: "var(--accent, #38bdf8)",
+                fontSize: 12,
+                cursor: "pointer",
+                textDecoration: "underline",
+              }}
+            >
+              Ikuti Live
+            </button>
+          ) : null}
+        </div>
         <select
-          value={selectedLap ?? ""}
+          value={isFastestCompare ? "" : selectedLap ?? ""}
           onChange={(e) =>
             onLapChange(e.target.value ? Number(e.target.value) : null)
           }
-          disabled={!availableLaps?.length}
+          disabled={!availableLaps?.length || isFastestCompare}
         >
-          <option value="">Semua Lap</option>
+          <option value="">
+            {isFastestCompare ? "Fastest Lap per Pembalap" : "Semua Lap"}
+          </option>
           {(availableLaps || []).map((l) => (
             <option key={l} value={l}>
               Lap {l}
@@ -244,10 +300,15 @@ export default function FilterPanel({
       <button
         className="btn btn-primary btn-block"
         onClick={handleApply}
-        disabled={!canApply}
+        disabled={!canStartStream || isLoading}
       >
-        🚀 Apply Filter
+        {isLoading ? "Memuat..." : "Apply Filter"}
       </button>
+      {!selectedDrivers.length && canApply && (
+        <div className="max-drivers-hint">
+          Pilih minimal satu pembalap sebelum memuat telemetri.
+        </div>
+      )}
 
       {isStreaming && (
         <button

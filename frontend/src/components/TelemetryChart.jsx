@@ -6,11 +6,31 @@ import {
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  Legend,
   AreaChart,
   Area,
 } from "recharts";
-import { getDriverColor, THROTTLE_COLOR, BRAKE_COLOR } from "../constants/teamColors";
+import { getDriverColor } from "../constants/teamColors";
+
+/**
+ * Menghitung warna dan pola garis (solid vs dashed jika satu tim) untuk setiap pembalap.
+ */
+function getDriverStyles(driverCodes, driverTeams) {
+  const usedColors = new Set();
+  const styles = {};
+
+  for (const drv of driverCodes) {
+    const color = getDriverColor(drv, driverTeams?.[drv]);
+    const isDuplicateColor = usedColors.has(color);
+    usedColors.add(color);
+
+    styles[drv] = {
+      color,
+      dashed: isDuplicateColor,
+      dashArray: isDuplicateColor ? "6 4" : undefined,
+    };
+  }
+  return styles;
+}
 
 /**
  * Custom tooltip untuk dark theme.
@@ -28,7 +48,7 @@ function DarkTooltip({ active, payload, label }) {
       }}
     >
       <div style={{ color: "#9ca3af", marginBottom: 6 }}>
-        Distance: {label}m
+        Distance: {typeof label === "number" ? Math.round(label) : label}m
       </div>
       {payload.map((entry, i) => (
         <div
@@ -63,27 +83,35 @@ function DarkTooltip({ active, payload, label }) {
 const GRID_STYLE = { strokeDasharray: "3 3", stroke: "#2d3148" };
 const AXIS_STYLE = { fill: "#9ca3af", fontSize: 12 };
 
+function buildDistanceXAxisProps(maxDistance) {
+  return {
+    dataKey: "distance",
+    type: "number",
+    domain: [0, maxDistance || "dataMax"],
+    tick: AXIS_STYLE,
+    tickFormatter: (v) => `${Math.round(v)}m`,
+    tickCount: 8,
+    allowDataOverflow: true,
+  };
+}
+
 /**
- * Grafik Speed vs Distance — chart utama head-to-head.
+ * Grafik Speed vs Distance — chart utama perbandingan pembalap.
  */
-export function SpeedChart({ data, driverCodes, driverTeams }) {
+export function SpeedChart({ data, driverCodes, driverTeams, maxDistance }) {
   if (!data?.length) return null;
+  const styles = getDriverStyles(driverCodes, driverTeams);
 
   return (
     <div className="chart-card">
       <h3>
-        <span className="chart-icon">🏎️</span> Speed vs Distance (km/h)
+        Speed vs Distance (km/h)
       </h3>
-      <ChartLegend driverCodes={driverCodes} driverTeams={driverTeams} />
+      <ChartLegend driverCodes={driverCodes} styles={styles} />
       <ResponsiveContainer width="100%" height={300}>
         <LineChart data={data} margin={{ top: 5, right: 20, bottom: 5, left: 10 }}>
           <CartesianGrid {...GRID_STYLE} />
-          <XAxis
-            dataKey="distance"
-            tick={AXIS_STYLE}
-            tickFormatter={(v) => `${v}m`}
-            interval="preserveStartEnd"
-          />
+          <XAxis {...buildDistanceXAxisProps(maxDistance)} />
           <YAxis
             tick={AXIS_STYLE}
             domain={[0, "auto"]}
@@ -96,7 +124,8 @@ export function SpeedChart({ data, driverCodes, driverTeams }) {
               type="monotone"
               dataKey={`speed_${drv}`}
               name={drv}
-              stroke={getDriverColor(drv, driverTeams?.[drv])}
+              stroke={styles[drv].color}
+              strokeDasharray={styles[drv].dashArray}
               strokeWidth={2}
               dot={false}
               connectNulls
@@ -112,24 +141,20 @@ export function SpeedChart({ data, driverCodes, driverTeams }) {
 /**
  * Grafik Throttle vs Distance.
  */
-export function ThrottleChart({ data, driverCodes, driverTeams }) {
+export function ThrottleChart({ data, driverCodes, driverTeams, maxDistance }) {
   if (!data?.length) return null;
+  const styles = getDriverStyles(driverCodes, driverTeams);
 
   return (
     <div className="chart-card">
       <h3>
-        <span className="chart-icon">⚡</span> Throttle vs Distance (%)
+        Throttle vs Distance (%)
       </h3>
-      <ChartLegend driverCodes={driverCodes} driverTeams={driverTeams} />
+      <ChartLegend driverCodes={driverCodes} styles={styles} />
       <ResponsiveContainer width="100%" height={200}>
         <AreaChart data={data} margin={{ top: 5, right: 20, bottom: 5, left: 10 }}>
           <CartesianGrid {...GRID_STYLE} />
-          <XAxis
-            dataKey="distance"
-            tick={AXIS_STYLE}
-            tickFormatter={(v) => `${v}m`}
-            interval="preserveStartEnd"
-          />
+          <XAxis {...buildDistanceXAxisProps(maxDistance)} />
           <YAxis tick={AXIS_STYLE} domain={[0, 100]} />
           <Tooltip content={<DarkTooltip />} />
           {driverCodes.map((drv) => (
@@ -138,9 +163,10 @@ export function ThrottleChart({ data, driverCodes, driverTeams }) {
               type="monotone"
               dataKey={`throttle_${drv}`}
               name={`${drv} Throttle`}
-              stroke={getDriverColor(drv, driverTeams?.[drv])}
-              fill={getDriverColor(drv, driverTeams?.[drv])}
-              fillOpacity={0.15}
+              stroke={styles[drv].color}
+              fill={styles[drv].color}
+              strokeDasharray={styles[drv].dashArray}
+              fillOpacity={0.12}
               strokeWidth={1.5}
               dot={false}
               connectNulls
@@ -156,35 +182,32 @@ export function ThrottleChart({ data, driverCodes, driverTeams }) {
 /**
  * Grafik Brake vs Distance — menampilkan zona pengereman.
  */
-export function BrakeChart({ data, driverCodes, driverTeams }) {
+export function BrakeChart({ data, driverCodes, driverTeams, maxDistance }) {
   if (!data?.length) return null;
+  const styles = getDriverStyles(driverCodes, driverTeams);
 
   return (
     <div className="chart-card">
       <h3>
-        <span className="chart-icon">🛑</span> Brake Zone vs Distance
+        Brake Zone vs Distance
       </h3>
-      <ChartLegend driverCodes={driverCodes} driverTeams={driverTeams} />
+      <ChartLegend driverCodes={driverCodes} styles={styles} />
       <ResponsiveContainer width="100%" height={150}>
         <AreaChart data={data} margin={{ top: 5, right: 20, bottom: 5, left: 10 }}>
           <CartesianGrid {...GRID_STYLE} />
-          <XAxis
-            dataKey="distance"
-            tick={AXIS_STYLE}
-            tickFormatter={(v) => `${v}m`}
-            interval="preserveStartEnd"
-          />
+          <XAxis {...buildDistanceXAxisProps(maxDistance)} />
           <YAxis tick={AXIS_STYLE} domain={[0, 100]} ticks={[0, 100]} />
           <Tooltip content={<DarkTooltip />} />
-          {driverCodes.map((drv, idx) => (
+          {driverCodes.map((drv) => (
             <Area
               key={drv}
               type="stepAfter"
               dataKey={`brake_${drv}`}
               name={`${drv} Brake`}
-              stroke={idx === 0 ? BRAKE_COLOR : "#FF6B6B"}
-              fill={idx === 0 ? BRAKE_COLOR : "#FF6B6B"}
-              fillOpacity={0.2 + idx * 0.1}
+              stroke={styles[drv].color}
+              fill={styles[drv].color}
+              strokeDasharray={styles[drv].dashArray}
+              fillOpacity={0.18}
               strokeWidth={1.5}
               dot={false}
               connectNulls
@@ -200,24 +223,20 @@ export function BrakeChart({ data, driverCodes, driverTeams }) {
 /**
  * Grafik Gear vs Distance — step chart.
  */
-export function GearChart({ data, driverCodes, driverTeams }) {
+export function GearChart({ data, driverCodes, driverTeams, maxDistance }) {
   if (!data?.length) return null;
+  const styles = getDriverStyles(driverCodes, driverTeams);
 
   return (
     <div className="chart-card">
       <h3>
-        <span className="chart-icon">⚙️</span> Gear vs Distance
+        Gear vs Distance
       </h3>
-      <ChartLegend driverCodes={driverCodes} driverTeams={driverTeams} />
+      <ChartLegend driverCodes={driverCodes} styles={styles} />
       <ResponsiveContainer width="100%" height={180}>
         <LineChart data={data} margin={{ top: 5, right: 20, bottom: 5, left: 10 }}>
           <CartesianGrid {...GRID_STYLE} />
-          <XAxis
-            dataKey="distance"
-            tick={AXIS_STYLE}
-            tickFormatter={(v) => `${v}m`}
-            interval="preserveStartEnd"
-          />
+          <XAxis {...buildDistanceXAxisProps(maxDistance)} />
           <YAxis tick={AXIS_STYLE} domain={[0, 8]} ticks={[1, 2, 3, 4, 5, 6, 7, 8]} />
           <Tooltip content={<DarkTooltip />} />
           {driverCodes.map((drv) => (
@@ -226,7 +245,8 @@ export function GearChart({ data, driverCodes, driverTeams }) {
               type="stepAfter"
               dataKey={`gear_${drv}`}
               name={`${drv} Gear`}
-              stroke={getDriverColor(drv, driverTeams?.[drv])}
+              stroke={styles[drv].color}
+              strokeDasharray={styles[drv].dashArray}
               strokeWidth={2}
               dot={false}
               connectNulls
@@ -242,24 +262,20 @@ export function GearChart({ data, driverCodes, driverTeams }) {
 /**
  * Grafik RPM vs Distance.
  */
-export function RPMChart({ data, driverCodes, driverTeams }) {
+export function RPMChart({ data, driverCodes, driverTeams, maxDistance }) {
   if (!data?.length) return null;
+  const styles = getDriverStyles(driverCodes, driverTeams);
 
   return (
     <div className="chart-card">
       <h3>
-        <span className="chart-icon">🔄</span> RPM vs Distance
+        RPM vs Distance
       </h3>
-      <ChartLegend driverCodes={driverCodes} driverTeams={driverTeams} />
+      <ChartLegend driverCodes={driverCodes} styles={styles} />
       <ResponsiveContainer width="100%" height={200}>
         <LineChart data={data} margin={{ top: 5, right: 20, bottom: 5, left: 10 }}>
           <CartesianGrid {...GRID_STYLE} />
-          <XAxis
-            dataKey="distance"
-            tick={AXIS_STYLE}
-            tickFormatter={(v) => `${v}m`}
-            interval="preserveStartEnd"
-          />
+          <XAxis {...buildDistanceXAxisProps(maxDistance)} />
           <YAxis tick={AXIS_STYLE} domain={[0, "auto"]} />
           <Tooltip content={<DarkTooltip />} />
           {driverCodes.map((drv) => (
@@ -268,7 +284,8 @@ export function RPMChart({ data, driverCodes, driverTeams }) {
               type="monotone"
               dataKey={`rpm_${drv}`}
               name={`${drv} RPM`}
-              stroke={getDriverColor(drv, driverTeams?.[drv])}
+              stroke={styles[drv].color}
+              strokeDasharray={styles[drv].dashArray}
               strokeWidth={1.5}
               dot={false}
               connectNulls
@@ -282,22 +299,27 @@ export function RPMChart({ data, driverCodes, driverTeams }) {
 }
 
 /**
- * Legend kustom menampilkan warna tim pembalap.
+ * Legend kustom menampilkan warna tim & pola garis pembalap.
  */
-function ChartLegend({ driverCodes, driverTeams }) {
+function ChartLegend({ driverCodes, styles }) {
   return (
     <div className="chart-legend">
-      {driverCodes.map((drv) => (
-        <div key={drv} className="legend-item">
-          <div
-            className="legend-color"
-            style={{
-              background: getDriverColor(drv, driverTeams?.[drv]),
-            }}
-          />
-          {drv}
-        </div>
-      ))}
+      {driverCodes.map((drv) => {
+        const style = styles?.[drv] || { color: "#9CA3AF", dashed: false };
+        return (
+          <div key={drv} className="legend-item">
+            <div
+              className="legend-color"
+              style={{
+                background: style.dashed ? "transparent" : style.color,
+                borderTop: style.dashed ? `2px dashed ${style.color}` : "none",
+                height: style.dashed ? 0 : undefined,
+              }}
+            />
+            {drv}
+          </div>
+        );
+      })}
     </div>
   );
 }

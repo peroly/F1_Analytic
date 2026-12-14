@@ -1,4 +1,4 @@
-# 🏎️ F1 Telemetry Analytics
+# F1 Telemetry Analytics
 
 Sistem analitik data telemetri Formula 1 secara real-time menggunakan **Apache Kafka**, **MongoDB Time-Series**, **FastAPI**, dan **React + Recharts**. Data telemetri (kecepatan, RPM, gear, throttle, brake, DRS, posisi) di-stream dari sesi balapan historis melalui pipeline Kafka, dibersihkan oleh ETL consumer, lalu disimpan ke MongoDB dan divisualisasikan melalui dashboard interaktif.
 
@@ -97,11 +97,12 @@ python streaming/producer.py
 ```
 
 Producer akan:
-- Mengambil data telemetri dari **FastF1 API** (sesi balapan Monza 2024, Monza 2025, Singapore 2026)
-- Mengirimkan data secara streaming ke Kafka topic `f1-telemetry-live`
+- Menunggu permintaan sesi yang dikirim dashboard melalui Kafka topic `f1-stream-control`
+- Mengambil data telemetri sesi terpilih dari **FastF1 API**
+- Mengirimkan data pembalap dan batas lap yang dipilih ke Kafka topic `f1-telemetry-live`
 
 > [!NOTE]
-> Pada eksekusi pertama, FastF1 akan mengunduh dan meng-cache data sesi balapan. Proses ini bisa memakan waktu beberapa menit tergantung koneksi internet.
+> Pada kunjungan pertama ke suatu sesi, FastF1 mengunduh data dan menyimpan cache lokal di folder `cache/`. Proses ini bisa memakan waktu beberapa menit tergantung koneksi internet. Data telemetri hanya disimpan untuk pembalap dan lap yang dipilih. Sesi yang sudah selesai diproses digunakan kembali dari MongoDB; jika batas lap ditambah, producer melanjutkan dari lap berikutnya.
 
 **Environment variables opsional:**
 
@@ -109,8 +110,10 @@ Producer akan:
 |----------|---------|------------|
 | `KAFKA_BOOTSTRAP_SERVERS` | `localhost:9092` | Alamat Kafka broker |
 | `KAFKA_TOPIC` | `f1-telemetry-live` | Nama Kafka topic |
+| `KAFKA_CONTROL_TOPIC` | `f1-stream-control` | Topic permintaan sesi dari dashboard |
 | `STREAM_DELAY` | `0.05` | Jeda antar pesan (detik). Gunakan `0.25`-`0.5` untuk demo live |
-| `MAX_LAPS` | *(semua lap)* | Batasi jumlah lap yang di-stream |
+
+Pilih minimal satu pembalap di dashboard. Batas awal adalah 5 lap dan dapat diubah sebelum menekan **Apply Filter**.
 
 ### 6. Jalankan Consumer ETL (Kafka → MongoDB)
 
@@ -124,6 +127,7 @@ Consumer akan:
 - Membaca pesan dari Kafka topic `f1-telemetry-live`
 - Membersihkan dan memvalidasi data (via `cleaner.py`)
 - Menyimpan data ke MongoDB collection `telemetry_live` (Time-Series)
+- Menyimpan ringkasan waktu lap dan sektor ke collection `lap_times` (Time-Series)
 
 ### 7. Jalankan FastAPI Backend
 
@@ -160,14 +164,14 @@ Dashboard akan berjalan di **http://localhost:3000**.
 
 ```
 Terminal 1: docker compose up -d zookeeper kafka mongodb    ← Infrastruktur
-Terminal 2: python streaming/producer.py                    ← Kirim data ke Kafka
-Terminal 3: python streaming/consumer_etl.py                ← Simpan data ke MongoDB
+Terminal 2: python streaming/consumer_etl.py                ← Simpan data ke MongoDB
+Terminal 3: python streaming/producer.py                    ← Menunggu permintaan dashboard
 Terminal 4: uvicorn backend.main:app --reload --port 8000   ← API Backend
 Terminal 5: cd frontend && npm run dev                      ← Dashboard (port 3000)
 ```
 
 > [!IMPORTANT]
-> Pastikan menjalankan sesuai urutan di atas. Docker harus sudah running sebelum menjalankan producer dan consumer. Backend harus sudah running sebelum membuka dashboard.
+> Pastikan menjalankan sesuai urutan di atas. Docker harus sudah running sebelum menjalankan producer dan consumer. Consumer dan producer harus sudah berjalan sebelum mengirim filter dari dashboard. Backend harus sudah running sebelum membuka dashboard.
 
 ---
 
@@ -180,7 +184,8 @@ Terminal 5: cd frontend && npm run dev                      ← Dashboard (port 
 3. **Pilih 2 Pembalap** — Untuk perbandingan head-to-head (maks. 2 pembalap).
 4. **Klik "Apply Filter"** — Dashboard akan memicu streaming data baru dan menampilkan grafik.
 5. **Pilih Lap** — Gunakan dropdown Lap untuk membandingkan lap tertentu.
-6. **Pause / Resume** — Gunakan tombol pause untuk membekukan grafik saat presentasi.
+6. **Fastest Lap Compare** — Gunakan tombol ini untuk menyelaraskan lap tercepat masing-masing pembalap, terutama untuk sesi Qualifying/Sprint Qualifying.
+7. **Pause / Resume** — Gunakan tombol pause untuk membekukan grafik saat presentasi.
 
 ### Fitur Dashboard
 
@@ -191,6 +196,8 @@ Terminal 5: cd frontend && npm run dev                      ← Dashboard (port 
 | **Brake Zone vs Distance** | Visualisasi zona pengereman (step chart) |
 | **Gear vs Distance** | Pola perpindahan gigi |
 | **RPM vs Distance** | Putaran mesin sepanjang lintasan |
+| **Fastest Lap Compare** | Membandingkan lap tercepat per pembalap dengan garis start waktu yang sama |
+| **Lap Analytics** | Tren pace, degradasi ban, sektor terbaik, theoretical best lap, dan gap |
 | **Pause / Resume** | Hentikan/lanjutkan polling data real-time |
 | **Dark Mode** | Tema gelap dengan warna tim F1 resmi |
 
@@ -210,6 +217,9 @@ Terminal 5: cd frontend && npm run dev                      ← Dashboard (port 
 | Method | Endpoint | Deskripsi |
 |--------|----------|-----------|
 | `GET` | `/api/v1/telemetry/latest` | Ambil data telemetri terbaru (dengan filter opsional) |
+| `GET` | `/api/v1/laps/pace` | Tren waktu lap dan degradasi ban per stint |
+| `GET` | `/api/v1/laps/sectors` | Best sector dan theoretical best lap per pembalap |
+| `GET` | `/api/v1/laps/fastest` | Lap tercepat keseluruhan dan per pembalap |
 | `GET` | `/api/v1/f1/schedule` | Daftar Grand Prix berdasarkan tahun |
 | `GET` | `/api/v1/f1/drivers` | Daftar pembalap pada GP & sesi tertentu |
 | `POST` | `/api/v1/stream/control` | Kirim filter streaming ke producer via Kafka |
@@ -225,6 +235,9 @@ curl "http://localhost:8000/api/v1/telemetry/latest?year=2024&grand_prix=Monza&s
 
 # Lihat jadwal GP tahun 2024
 curl "http://localhost:8000/api/v1/f1/schedule?year=2024"
+
+# Lihat lap tercepat VER dan LEC
+curl "http://localhost:8000/api/v1/laps/fastest?year=2024&grand_prix=Monza&session=R&drivers=VER,LEC"
 ```
 
 ---
@@ -253,7 +266,8 @@ F1_Analytic/
 │   ├── schemas.py             # Pydantic schemas
 │   └── routers/
 │       ├── telementry.py      # Endpoint telemetri
-│       └── stream_control.py  # Endpoint kontrol streaming & filter
+│       ├── stream_control.py  # Endpoint kontrol streaming & filter
+│       └── lap_times.py       # Endpoint pace, sektor, dan fastest lap
 ├── streaming/
 │   ├── producer.py            # Kafka producer (FastF1 → Kafka)
 │   ├── consumer_etl.py        # Kafka consumer + ETL (Kafka → MongoDB)
@@ -275,7 +289,8 @@ F1_Analytic/
 │       └── components/
 │           ├── Dashboard.jsx     # Layout utama & state management
 │           ├── FilterPanel.jsx   # Cascading filter (Year → GP → Driver)
-│           └── TelemetryChart.jsx # Grafik Recharts (speed, throttle, brake, gear, rpm)
+│           ├── TelemetryChart.jsx # Grafik Recharts (speed, throttle, brake, gear, rpm)
+│           └── LapAnalytics.jsx   # Fastest lap, pace, degradasi, dan analisis sektor
 ├── database/
 │   └── mongo-init.js          # Script inisialisasi MongoDB (user, collection, index)
 ├── docker-compose.yml         # Konfigurasi Docker (Zookeeper, Kafka, MongoDB)

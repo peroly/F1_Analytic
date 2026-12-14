@@ -35,7 +35,10 @@ export async function fetchTelemetry({
   session,
   drivers,
   lapNumber,
-  limit = 500,
+  maxLap,
+  sinceTs,
+  limit = 10000,
+  signal,
 }) {
   const params = new URLSearchParams();
   if (year) params.set("year", year);
@@ -43,9 +46,11 @@ export async function fetchTelemetry({
   if (session) params.set("session", session);
   if (drivers?.length) params.set("drivers", drivers.join(","));
   if (lapNumber != null) params.set("lap_number", lapNumber);
+  if (maxLap != null) params.set("max_lap", maxLap);
+  if (sinceTs) params.set("since_ts", sinceTs);
   params.set("limit", limit);
 
-  const res = await fetch(`${BASE}/telemetry/latest?${params}`);
+  const res = await fetch(`${BASE}/telemetry/latest?${params}`, { signal });
   if (!res.ok) throw new Error("Gagal memuat data telemetri");
   return res.json();
 }
@@ -74,6 +79,41 @@ export async function applyStreamFilter({
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error("Gagal mengirim perintah streaming");
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => null);
+    throw new Error(errBody?.detail || "Gagal mengirim perintah streaming");
+  }
+  return res.json();
+}
+
+function buildLapParams({ year, grandPrix, session, drivers, excludePit }) {
+  const params = new URLSearchParams({
+    year: String(year),
+    grand_prix: grandPrix,
+    session: session || "R",
+  });
+  if (drivers?.length) params.set("drivers", drivers.join(","));
+  if (excludePit != null) params.set("exclude_pit", String(excludePit));
+  return params;
+}
+
+export async function fetchLapPace({ year, grandPrix, session, drivers, excludePit = true, signal }) {
+  const params = buildLapParams({ year, grandPrix, session, drivers, excludePit });
+  const res = await fetch(`${BASE}/laps/pace?${params}`, { signal });
+  if (!res.ok) throw new Error("Gagal memuat tren pace");
+  return res.json();
+}
+
+export async function fetchLapSectors({ year, grandPrix, session, drivers, signal }) {
+  const params = buildLapParams({ year, grandPrix, session, drivers });
+  const res = await fetch(`${BASE}/laps/sectors?${params}`, { signal });
+  if (!res.ok) throw new Error("Gagal memuat analisis sektor");
+  return res.json();
+}
+
+export async function fetchFastestLaps({ year, grandPrix, session, drivers, signal }) {
+  const params = buildLapParams({ year, grandPrix, session, drivers });
+  const res = await fetch(`${BASE}/laps/fastest?${params}`, { signal });
+  if (!res.ok) throw new Error("Gagal memuat fastest lap");
   return res.json();
 }
