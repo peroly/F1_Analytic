@@ -1,7 +1,6 @@
 version: '3.8'
 
 services:
-  # 1. Zookeeper (Diperlukan untuk koordinasi Apache Kafka)
   zookeeper:
     image: confluentinc/cp-zookeeper:7.3.0
     container_name: zookeeper
@@ -11,7 +10,6 @@ services:
     ports:
       - "2181:2181"
 
-  # 2. Apache Kafka (Message Broker untuk aliran data telemetri real-time)
   kafka:
     image: confluentinc/cp-kafka:7.3.0
     container_name: kafka
@@ -27,7 +25,6 @@ services:
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
 
-  # 3. MongoDB (Database NoSQL untuk Time-Series Collection)
   mongodb:
     image: mongo:6.0
     container_name: mongodb
@@ -37,7 +34,6 @@ services:
       - mongo_data:/data/db
       - ./database/mongo-init.js:/docker-entrypoint-initdb.d/mongo-init.js:ro
 
-  # 4. FastAPI Backend (Menyajikan API dan Query ke MongoDB)
   backend:
     build: ./backend
     container_name: f1-backend
@@ -50,7 +46,6 @@ services:
       - kafka
       - mongodb
 
-  # 5. Frontend React.js / Vue.js (Dashboard Tampilan Live Chart)
   frontend:
     build: ./frontend
     container_name: f1-frontend

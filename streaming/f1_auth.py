@@ -1,9 +1,11 @@
 import builtins
 import getpass
 import os
+from pathlib import Path
 from dotenv import load_dotenv
 
-load_dotenv()
+ROOT_ENV = Path(__file__).resolve().parents[1] / ".env"
+load_dotenv(dotenv_path=ROOT_ENV, override=True)
 
 _original_input = builtins.input
 _original_getpass = getpass.getpass
@@ -14,7 +16,6 @@ PLACEHOLDER_PASSWORDS = {"", "your_f1_password"}
 
 
 def enable_f1_auto_login() -> None:
-    """Mengisi otomatis prompt login FastF1 dari .env tanpa memblokir terminal."""
     global _is_patched
     if _is_patched:
         return

@@ -104,7 +104,6 @@ def clean_telemetry_data(raw_data: dict) -> Optional[dict]:
 
 
 def clean_lap_time_data(raw_data: dict) -> Optional[dict]:
-    """Membersihkan payload metrik per lap untuk koleksi time-series lap_times."""
     if not isinstance(raw_data, dict):
         return None
 

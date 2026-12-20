@@ -15,7 +15,6 @@ def _build_query_filter(
 ) -> dict:
     query_filter: dict = {}
 
-    # Rakit session_id dinamis yang cocok dengan format output cleaner.py
     if year and grand_prix and session:
         gp_slug = grand_prix.strip().lower().replace(" ", "_")
         query_filter["metadata.session_id"] = f"{year}_{gp_slug}_{session.strip().lower()}"
@@ -90,7 +89,6 @@ def get_telemetry_summary(
     drivers: Optional[str] = Query(None, description="Pisahkan dengan koma, misal VER,LEC"),
     lap_number: Optional[int] = Query(None, ge=1),
 ):
-    """Menghitung metrik statistik Head-to-Head langsung via MongoDB Aggregation Pipeline."""
     db = get_database()
     query_filter = _build_query_filter(year, grand_prix, session, drivers, lap_number)
 

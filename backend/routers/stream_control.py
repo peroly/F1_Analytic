@@ -55,7 +55,6 @@ class StreamFilterRequest(BaseModel):
 
 @router.get("/f1/schedule")
 def get_schedule_by_year(year: int = Query(..., ge=2018, le=2030)):
-    """Opsi dropdown Grand Prix dinamis sesuai tahun yang dipilih di frontend."""
     try:
         schedule = fastf1.get_event_schedule(year, include_testing=False)
         events = [
@@ -78,7 +77,6 @@ def get_drivers_by_session(
     grand_prix: str = Query(...),
     session: str = Query("R"),
 ):
-    """Opsi dropdown pembalap aktual pada GP & sesi tertentu."""
     try:
         f1_session = fastf1.get_session(year, grand_prix, session)
         f1_session.load(telemetry=False, laps=False, weather=False, messages=False)
@@ -98,7 +96,6 @@ def get_drivers_by_session(
 
 @router.post("/stream/control")
 def apply_stream_filter(payload: StreamFilterRequest):
-    """Mengirim filter pilihan user di frontend ke producer.py via Kafka."""
     data = payload.model_dump()
     data["drivers"] = [driver.strip().upper() for driver in data["drivers"] if driver.strip()]
     if not data["drivers"]:

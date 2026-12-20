@@ -13,6 +13,5 @@ DB_NAME = os.getenv("MONGO_DB", "f1_analytics")
 client = MongoClient(MONGO_URI)
 db = client[DB_NAME]
 
-
 def get_database():
     return db

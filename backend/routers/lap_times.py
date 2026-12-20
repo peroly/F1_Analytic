@@ -4,7 +4,6 @@ from ..database import get_database
 
 router = APIRouter(prefix="/api/v1/laps", tags=["Lap Times & Pace Analytics"])
 
-
 def _build_session_match(
     year: int,
     grand_prix: str,
@@ -28,7 +27,6 @@ def _fetch_deduped_laps(
     session: str,
     drivers: Optional[str] = None,
 ) -> list[dict]:
-    """Mengambil dokumen lap_times terdeduplikasi per (driver_code, lap_number)."""
     db = get_database()
     match_filter = _build_session_match(year, grand_prix, session, drivers)
 
@@ -99,7 +97,6 @@ def _linear_slope(xs: list[float], ys: list[float]) -> float:
 
 
 def _compute_stint_degradation(laps: list[dict]) -> list[dict]:
-    """Menghitung tren degradasi ban (detik/lap) per stint dan compound."""
     by_driver: dict[str, list[dict]] = {}
     for lap in laps:
         by_driver.setdefault(lap["driver_code"], []).append(lap)
@@ -161,7 +158,6 @@ def get_lap_pace_and_degradation(
     drivers: Optional[str] = Query(None, description="Pisahkan dengan koma, misal VER,LEC"),
     exclude_pit: bool = Query(True, description="Saring lap pit in/out dari daftar pace"),
 ):
-    """Mengembalikan tren waktu lap dan ringkasan degradasi ban per stint."""
     laps = _fetch_deduped_laps(year, grand_prix, session, drivers)
     degradation = _compute_stint_degradation(laps)
     filtered_laps = (
@@ -183,7 +179,6 @@ def get_sector_analysis(
     session: str = Query("R"),
     drivers: Optional[str] = Query(None, description="Pisahkan dengan koma, misal VER,LEC"),
 ):
-    """Analisis sektor terbaik dan Theoretical Best Lap per pembalap."""
     laps = _fetch_deduped_laps(year, grand_prix, session, drivers)
     by_driver: dict[str, list[dict]] = {}
     for lap in laps:
@@ -275,10 +270,7 @@ def get_fastest_laps(
     session: str = Query("R"),
     drivers: Optional[str] = Query(None, description="Pisahkan dengan koma, misal VER,LEC"),
 ):
-    """Mengembalikan lap tercepat keseluruhan dan lap tercepat per pembalap."""
     laps = _fetch_deduped_laps(year, grand_prix, session, drivers)
-    # Jangan fallback ke rentang timestamp telemetry atau lap yang tidak
-    # akurat: fastest lap harus berasal dari LapTime resmi FastF1.
     valid_laps = [lap for lap in laps if lap["is_valid_pace"]]
 
     fastest_by_driver: dict[str, dict] = {}
